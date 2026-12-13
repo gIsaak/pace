@@ -195,7 +195,7 @@ def test_zones_in_schema() -> None:
     for name in names:
         assert "write" not in entries[name], name
         assert bool(entries[name].get("local_write")) is (name in writes), name
-    assert entries["zones push"]["write"] is True and entries["zones push"]["flags"] == ["--dry-run"]
+    assert entries["zones push"]["write"] is True and entries["zones push"]["flags"] == ["--dry-run", "--sport", "--only"]
     assert "local_write" not in entries["zones push"]
     assert entries["zones add"]["required_flags"] == ["--source"]
     assert entries["zones analyze"]["required_flags"] == ["--test"]

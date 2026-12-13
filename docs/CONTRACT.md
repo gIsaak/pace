@@ -159,16 +159,17 @@ Documented in `pace schema` and the skill; never repeated per response.
 Fifteen commands mutate Garmin Connect: `workout push`, `workout schedule`, `workout delete`, `log weight add`, `log weight delete`, `log hydration`, `log bp add`, `log bp delete`, `gear link`, `gear unlink`, `activity effort`, `plan push`, `plan unpush`, `zones push`, `requests apply`.
 Every one of them takes `--dry-run`; `pace schema` marks each with `"write": true` and lists them under `data.writes`.
 
-`--dry-run` makes no network call, with two exceptions that read but write nothing: `zones push --dry-run` makes one live read of the watch zones (never the cache), because the body is built on it, and `requests apply --dry-run` makes the reads its checks need (Page requests below).
+`--dry-run` makes no network call, with two exceptions that read but write nothing: `zones push --dry-run` makes one live read of the watch zones (never the cache; with `--sport cycling` one live read per set, HR zones and power zones), because the body is built on it, and `requests apply --dry-run` makes the reads its checks need (Page requests below).
 It returns `{"dry_run": true, "payload": ...}`: the exact call pace will make, so a caller can inspect precisely what would be sent before committing to it.
-The payload shape depends on the command: `workout push` shows the full Garmin workout body; `workout schedule` and `workout delete` show `{"path": ..., "json": ...}` (delete has no body); the `log` commands and `gear link`/`gear unlink` show `{"method": ..., ...arguments}` for the garminconnect call; `activity effort` shows `{"path": ..., "json": ...}` like `workout schedule`; `zones push` shows `{"before", "after", "body"}` (see Zones below); `requests apply` returns one result per request with the dry-run payloads of its writes in `did` (Page requests below).
+The payload shape depends on the command: `workout push` shows the full Garmin workout body; `workout schedule` and `workout delete` show `{"path": ..., "json": ...}` (delete has no body); the `log` commands and `gear link`/`gear unlink` show `{"method": ..., ...arguments}` for the garminconnect call; `activity effort` shows `{"path": ..., "json": ...}` like `workout schedule`; `zones push` shows `{"before", "after", "body"}`, per set with `--sport cycling` (see Zones below); `requests apply` returns one result per request with the dry-run payloads of its writes in `did` (Page requests below).
 
 `--date D` on `log weight add` and `log bp add` timestamps the entry at 12:00 local time of D, not midnight, so a day's entry cannot land in the neighbouring day once Garmin converts it to GMT.
 `log hydration` and the two deletes take a plain date (`cdate`) instead.
 
-Without `--dry-run`, a successful write returns `{"action": "create"|"delete"|"update"|"link"|"unlink", "resource": "workout"|"weight"|"hydration"|"bp"|"activity_gear"|"activity_effort"|"hr_zones", "id": <Garmin-assigned id, or null when the response carries none>, "echo": <the values you sent>}`.
-`gear link` and `gear unlink` return `link`/`unlink` on `activity_gear`; `activity effort` returns `update` on `activity_effort`; `zones push` returns `update` on `hr_zones`; all four have `id: null`.
+Without `--dry-run`, a successful write returns `{"action": "create"|"delete"|"update"|"link"|"unlink", "resource": "workout"|"weight"|"hydration"|"bp"|"activity_gear"|"activity_effort"|"hr_zones"|"cycling_zones", "id": <Garmin-assigned id, or null when the response carries none>, "echo": <the values you sent>}`.
+`gear link` and `gear unlink` return `link`/`unlink` on `activity_gear`; `activity effort` returns `update` on `activity_effort`; `zones push` returns `update` on `hr_zones` (`cycling_zones` with `--sport cycling`); all four have `id: null`.
 A failed write raises the same error envelope as a read (`docs/CONTRACT.md` error table above); no partial-success shape exists for a single write.
+`zones push --sport cycling` makes up to two writes (HR zones, then power zones): when the second fails after the first landed, the error message says which set was written.
 `plan push` and `plan unpush` are batches with their own result shape (see Plan below), and so is `requests apply` (Page requests below).
 
 Deletes are limited to workouts, weigh-ins and blood-pressure readings; activities and other resources are never deleted through `pace`.
@@ -699,6 +700,11 @@ An `efforts` entry is a maximal effort the user declared, stored by `zones analy
 `three_power` (below LT1, LT1 to CP, at or above CP) needs both powers; its bounds are not floors of the seven zones, so three-zone time is counted from power samples, not summed from zone seconds.
 `garmin` is `{"hr", "power"}`: Garmin's HR-zone entry rides are zoned from (`CYCLING`, else `DEFAULT`) and Garmin's cycling power-zone entry (`connectapi /biometric-service/powerZones/sports/all`, 5 minutes); `in_sync` is `{"hr", "power"}`, and `hr` is false while the entry read is `DEFAULT`.
 `efforts` lists the stored efforts; there is no `h4`.
+`applied` says whether floors pace pushed reached the rides recorded since: null when pace never pushed, else `{"hr", "power"}`, each null (that set never pushed) or `{"pushed_at", "rides"}`.
+`pushed_at` is UTC (`YYYY-MM-DD HH:MM:SS`); `rides` holds the newest ride of each source (`manufacturer` and `deviceId`) started after the push that has the measure, at most three, newest first: `{"activity", "date", "source", "device_id", "virtual", "applied"}`.
+`applied` in a ride is true when the zone boundaries Garmin reports for it (`activity hr-zones`, `activity power-zones`: `zoneLowBoundary`) equal the pushed floors, false when they differ and null when they could not be read; `rides` is empty while no ride was recorded since the push.
+A false right after a push can mean the device had not synced the new zones before the ride; a device that keeps reporting false does not follow the `CYCLING` entry.
+The check costs one Garmin read per ride listed and set (cached for a day).
 `due.estimate` is also true when a ride since the last complete estimate has `maxAvgPower_300` above that estimate's `p_420` or `maxAvgPower_600` above its `p_720`; a current LT1 record from the proxy (below) is an estimate, so `due.field_test.lt1` is true until a drift test is saved.
 
 `zones estimate --sport cycling` examines only rides whose list row has `avgPower`.
@@ -725,6 +731,18 @@ Every other entry and field (`trainingMethod`, resting HR, the profile id) is se
 Success returns `{"action": "update", "resource": "hr_zones", "id": null, "echo": {"sports", "floors", "max_hr"}}` (`max_hr` null when the watch's value was kept) and drops the cached watch zones, so the next `zones show` reads them again.
 `--dry-run` makes the one read and returns `{"dry_run": true, "payload": {"before", "after", "body"}}`: the target entries as the watch has them now, the same entries as they would be sent, and the full body.
 Refusals, all before any write: `bad_args` without a current LT1 and LT2 record with HR (no Garmin call), with `floor_errors` (no Garmin call), or with `zone5Floor` not below the `maxHeartRateUsed` to be sent; `endpoint_unavailable` when the watch zones have no `DEFAULT` or `RUNNING` entry.
+The sport is `--sport`, else `sport` in `config.toml`, else running; `--only` is refused for running.
+
+`zones push --sport cycling [--only hr|power] [--dry-run]` writes the cycling zones to Garmin, which the watch or bike computer then syncs; it leaves the `DEFAULT` and `RUNNING` HR entries as they are.
+HR set: one live read of Garmin's HR zones, then `PUT /biometric-service/heartRateZones` with the full list as read, in which the `CYCLING` entry gets the five floors, `maxHeartRateUsed` under the rule above (with the cycling `hr_max`) and `changeState: "CHANGED"`; without a `CYCLING` entry one is added as a copy of `DEFAULT`.
+Garmin replaces its whole list with the one sent, so every other entry is sent as read.
+Power set: one live read of `GET /biometric-service/powerZones/sports/all`, then `PUT /biometric-service/powerZones/all` with the full list as read, in which the `CYCLING` entry gets `zone1Floor`..`zone7Floor` and `functionalThresholdPower` (= CP) as floats.
+The power write sets Garmin's cycling FTP: Garmin stamps it with the day of the write, and computes TSS and intensity factor of later rides against it.
+Without `--only` each set pace can derive is pushed and the other is named in `skipped` (`{"hr"|"power": reason}`): HR needs a current LT1 and LT2 with HR, power a current LT2 with power.
+Success returns `{"action": "update", "resource": "cycling_zones", "id": null, "echo": {"hr": {"floors", "created", "max_hr"}, "power": {"floors"}, "skipped"}}` with only the sets written (`created` true when the `CYCLING` entry was added, `max_hr` the `maxHeartRateUsed` sent), drops the cached zone reads and the cached `training cycling-ftp`, and records what was pushed and when in `zones-cycling.json` (`pushed`) for `applied` in `zones show`.
+`--dry-run` makes the live reads and returns `{"dry_run": true, "payload": {"hr": {"before", "after", "created", "body"}, "power": {"before", "after", "body"}}, "skipped"}` (`before` null when the entry would be created).
+Refusals before any write: `bad_args` when no set can be derived, when the `--only` set cannot, or with `zone5Floor` not below the `maxHeartRateUsed` to be sent; `endpoint_unavailable` when Garmin's HR zones have neither a `CYCLING` nor a `DEFAULT` entry, or its power zones no `CYCLING` entry.
+Live-verified 2026-12-13 (plan Task 0): adding a `CYCLING` HR entry and an unchanged power-zones `PUT`; a power-zones write with changed values is not yet verified.
 
 ## Export
 

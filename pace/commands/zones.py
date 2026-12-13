@@ -1100,9 +1100,15 @@ PUSH_DRY_RUN_OPT = typer.Option(False, "--dry-run", help="Show before, after and
 
 
 @app.command("push")
-def push(dry_run: bool = PUSH_DRY_RUN_OPT) -> None:
-    """Write the current zones (five floors; max HR only when higher than the watch's) to the watch's DEFAULT and RUNNING HR zones."""
+def push(sport: str | None = SPORT_OPT, dry_run: bool = PUSH_DRY_RUN_OPT,
+         only: str | None = typer.Option(None, "--only", help="Cycling: push only `hr` or `power`.")) -> None:
+    """Write the current zones to Garmin: running, the five HR floors into DEFAULT and RUNNING; cycling, the HR floors
+    into CYCLING and CP as FTP with the seven power floors."""
     async def work() -> Result:
+        if resolve_sport(sport) == "cycling":
+            return await _cycling().push(dry_run, only)
+        if only is not None:
+            raise _bad("--only applies to --sport cycling")
         data = zones.load()
         cur = zones.current(data)
         hr_max = (data.get("hr_max") or {}).get("bpm")
@@ -1125,4 +1131,4 @@ def push(dry_run: bool = PUSH_DRY_RUN_OPT) -> None:
                          invalidate=(GARMIN_ZONES_KEY,))
         return await run_write(spec, dry_run=dry_run)
 
-    run_command("zones push", {"dry_run": dry_run}, work)
+    run_command("zones push", {"dry_run": dry_run, "sport": sport, "only": only}, work)

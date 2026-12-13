@@ -210,7 +210,7 @@ def test_estimate_network_error_stops_further_calls() -> None:
 
 @pytest.fixture
 def garmin(monkeypatch):
-    state = {"calls": [], "rows": [], "hr": [], "power": [], "details": {}, "errors": {}, "splits": {},
+    state = {"calls": [], "rows": [], "hr": [], "power": [], "details": {}, "errors": {}, "splits": {}, "zone_times": {},
              "activity": {**STRAP, "activityTypeDTO": {"typeKey": "virtual_ride"},
                           "summaryDTO": {"startTimeLocal": f"{day(3)}T08:00:00.0", "elapsedDuration": 6000.0}}}
 
@@ -220,6 +220,8 @@ def garmin(monkeypatch):
         if method == "get_activities_by_date":
             return [r for r in state["rows"] if args[0] <= r["startTimeLocal"][:10] <= args[1]]
         if method == "connectapi":
+            if kwargs.get("method") == "PUT":
+                return state["errors"].get(("PUT", args[0]))
             return state["hr"] if args[0] == HR_PATH else state["power"] if args[0] == POWER_PATH else None
         if method == "get_activity":
             return state["activity"]
@@ -227,6 +229,8 @@ def garmin(monkeypatch):
             return state["splits"]
         if method == "get_activity_details":
             return state["details"][args[0]]
+        if method in zc.ZONE_TIME_METHODS.values():
+            return state["zone_times"].get((method, args[0]), [])
         return []
 
     async def safe_call(method_name, *args, **kwargs):
@@ -387,3 +391,116 @@ def test_test_workout_targets_come_from_the_record_then_the_estimate(garmin) -> 
     code, doc = invoke("test-workout", "ramp", "--sport", "cycling")
     assert code == 2 and "one of drift, cp" in doc["error"]["message"]
     assert run("test-workout", "drift")["workout"]["sport"] == "running"
+
+
+# --- push ---
+
+G_DEFAULT = {"trainingMethod": "HR_MAX", "zone1Floor": 96, "zone2Floor": 115, "zone3Floor": 134, "zone4Floor": 153,
+             "zone5Floor": 172, "maxHeartRateUsed": 191, "sport": "DEFAULT", "changeState": "UNCHANGED"}
+G_POWER = {"sport": "CYCLING", "functionalThresholdPower": 250.0, "zone1Floor": 0.0, "zone2Floor": 138.0, "zone3Floor": 188.0,
+           "zone4Floor": 225.0, "zone5Floor": 263.0, "zone6Floor": 300.0, "zone7Floor": 375.0, "userLocalTime": None}
+G_ROWING = {**G_POWER, "sport": "ROWING", "functionalThresholdPower": 194.0}
+HR_FLOORS = {"zone1Floor": 107, "zone2Floor": 121, "zone3Floor": 134, "zone4Floor": 157, "zone5Floor": 171}
+POWER_FLOORS = {"zone1Floor": 0, "zone2Floor": 141, "zone3Floor": 193, "zone4Floor": 231, "zone5Floor": 270, "zone6Floor": 308,
+                "zone7Floor": 386, "functionalThresholdPower": 257}
+PUT_POWER_PATH = "/biometric-service/powerZones/all"
+
+
+def lab():
+    run("add", "--sport", "cycling", "--source", "lab", "--lt1-hr", "134", "--lt1-power", "190",
+        "--lt2-hr", "157", "--lt2-power", "257", "--max-hr", "185")
+
+
+def puts(garmin):
+    return [c for c in garmin["calls"] if c[0] == "connectapi" and c[2].get("method") == "PUT"]
+
+
+def test_push_dry_run_reads_live_and_writes_nothing(garmin, _home) -> None:
+    lab()
+    garmin["hr"], garmin["power"] = [dict(G_DEFAULT)], [dict(G_ROWING), dict(G_POWER)]
+    run("show", "--sport", "cycling")                      # caches both zone reads
+    garmin["hr"] = [{**G_DEFAULT, "zone2Floor": 116}]      # changed in the app since: the body must be built on it
+    garmin["calls"].clear()
+    out = run("push", "--sport", "cycling", "--dry-run")
+    made = {**G_DEFAULT, "zone2Floor": 116, **HR_FLOORS, "sport": "CYCLING", "changeState": "CHANGED"}
+    assert out["dry_run"] is True and out["skipped"] == {} and set(out["payload"]) == {"hr", "power"}
+    assert out["payload"]["hr"] == {"before": None, "after": made, "created": True,
+                                    "body": [{**G_DEFAULT, "zone2Floor": 116}, made]}
+    after = {**G_POWER, **{k: float(v) for k, v in POWER_FLOORS.items()}}
+    assert out["payload"]["power"] == {"before": G_POWER, "after": after, "body": [G_ROWING, after]}
+    assert puts(garmin) == [] and len(garmin["calls"]) == 2 and cz.load()["pushed"] == {}
+
+
+def test_push_writes_both_sets_and_records_them(garmin, _home) -> None:
+    lab()
+    garmin["hr"], garmin["power"] = [dict(G_DEFAULT)], [dict(G_POWER)]
+    run("show", "--sport", "cycling")
+    garmin["calls"].clear()
+    out = run("push", "--sport", "cycling")
+    assert out == {"action": "update", "resource": "cycling_zones", "id": None, "echo": {
+        "hr": {"floors": HR_FLOORS, "created": True, "max_hr": 191}, "power": {"floors": POWER_FLOORS}, "skipped": {}}}
+    hr_put, power_put = puts(garmin)
+    assert hr_put[1] == (HR_PATH,) and [e["sport"] for e in hr_put[2]["json"]] == ["DEFAULT", "CYCLING"]
+    assert hr_put[2]["json"][0] == G_DEFAULT                                    # sent as read: the PUT replaces the list
+    assert power_put[1] == (PUT_POWER_PATH,) and power_put[2]["json"][0]["functionalThresholdPower"] == 257.0
+    pushed = cz.load()["pushed"]
+    assert pushed["hr"]["floors"] == HR_FLOORS and pushed["power"]["floors"] == POWER_FLOORS
+    garmin["calls"].clear()
+    run("show", "--sport", "cycling")
+    assert len([c for c in garmin["calls"] if c[0] == "connectapi"]) == 2       # both cached zone reads were dropped
+
+
+def test_push_only_skipped_and_refusals(garmin, _home) -> None:
+    code, doc = invoke("push", "--sport", "cycling")
+    assert code == 2 and "no cycling zones to push" in doc["error"]["message"] and garmin["calls"] == []
+    run("add", "--sport", "cycling", "--source", "estimate", "--lt2-power", "257")
+    run("accept", "1", "--sport", "cycling")
+    garmin["hr"], garmin["power"] = [dict(G_DEFAULT)], [dict(G_POWER)]
+    out = run("push", "--sport", "cycling")                # no HR thresholds: the power set alone
+    assert set(out["echo"]) == {"power", "skipped"} and "both with HR" in out["echo"]["skipped"]["hr"]
+    assert [c[1] for c in puts(garmin)] == [(PUT_POWER_PATH,)]
+    code, doc = invoke("push", "--sport", "cycling", "--only", "hr")
+    assert code == 2 and "hr needs a current LT1" in doc["error"]["message"]
+    assert invoke("push", "--sport", "cycling", "--only", "pace")[0] == 2
+    code, doc = invoke("push", "--sport", "running", "--only", "hr")
+    assert code == 2 and "--only applies to --sport cycling" in doc["error"]["message"]
+    garmin["power"] = [dict(G_ROWING)]
+    code, doc = invoke("push", "--sport", "cycling", "--only", "power")
+    assert code != 0 and doc["error"]["code"] == "endpoint_unavailable"
+
+
+def test_push_failure_after_the_first_write_says_what_landed(garmin, _home) -> None:
+    lab()
+    garmin["hr"], garmin["power"] = [dict(G_DEFAULT)], [dict(G_POWER)]
+    garmin["errors"][("PUT", PUT_POWER_PATH)] = ApiError("network", "down", None)
+    code, doc = invoke("push", "--sport", "cycling")
+    assert code != 0 and "the hr zones were written before this failed" in doc["error"]["message"]
+    assert set(cz.load()["pushed"]) == {"hr"}
+    run("push", "--sport", "cycling", "--only", "hr", "--dry-run")
+
+
+def test_show_reports_whether_pushed_floors_were_applied(garmin, _home) -> None:
+    lab()
+    garmin["hr"], garmin["power"] = [dict(G_DEFAULT)], [dict(G_POWER)]
+    assert run("show", "--sport", "cycling")["applied"] is None
+    run("push", "--sport", "cycling")
+    with cz.transaction() as data:                         # as if pushed two days ago
+        for stamp in data["pushed"].values():
+            stamp["at"] = f"{day(2)} 00:00:00"
+    assert run("show", "--sport", "cycling", "--no-cache")["applied"]["hr"]["rides"] == []
+    garmin["rows"] = [row(1, 3, manufacturer="GARMIN", deviceId=7), row(2, 1, manufacturer="GARMIN", deviceId=7),
+                      row(3, 0, kind="virtual_ride", manufacturer="ZWIFT", deviceId=9)]
+
+    def rows(floors):
+        return [{"zoneNumber": i, "secsInZone": 60.0, "zoneLowBoundary": f} for i, f in enumerate(floors, 1)]
+    garmin["zone_times"] = {
+        ("get_activity_hr_in_timezones", 2): rows(HR_FLOORS.values()),
+        ("get_activity_hr_in_timezones", 3): rows([96, 115, 134, 153, 172]),
+        ("get_activity_power_in_timezones", 2): rows([POWER_FLOORS[k] for k in cz.POWER_FLOOR_KEYS])}
+    garmin["calls"].clear()
+    out = run("show", "--sport", "cycling", "--no-cache")["applied"]
+    assert [(r["activity"], r["source"], r["virtual"], r["applied"]) for r in out["hr"]["rides"]] == [
+        (3, "zwift", True, False), (2, "garmin", False, True)]
+    assert [(r["activity"], r["applied"]) for r in out["power"]["rides"]] == [(3, None), (2, True)]
+    assert len([c for c in garmin["calls"] if c[0] in zc.ZONE_TIME_METHODS.values()]) == 4
+

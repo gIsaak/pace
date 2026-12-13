@@ -9,7 +9,7 @@ Methods: docs/superpowers/specs/2026-12-13-cycling-zones-methods.md ("methods do
 import copy
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,13 +22,17 @@ POWER_FLOOR_KEYS = tuple(f"zone{i}Floor" for i in range(1, 8))
 COGGAN = (0.0, 0.55, 0.75, 0.90, 1.05, 1.20, 1.50)   # floors as fractions of FTP (methods doc 11); FTP is set to CP
 EFFORT_KEYS = ("activity", "date", "duration_s", "power_w")
 HR_SPORT, FALLBACK_SPORT = "CYCLING", "DEFAULT"   # Garmin's HR-zone entry rides use, and the one used without it
+STAMP_FORMAT = "%Y-%m-%d %H:%M:%S"      # as Garmin's `startTimeGMT`, so the two compare as text
+APPLIED_SOURCES = 3                     # rides read per kind for the applied check (bounds the calls)
 BEST_KEYS = {"p_420": "maxAvgPower_300", "p_720": "maxAvgPower_600"}   # methods doc 13: a ride that beats a best
 
 EMPTY: dict[str, Any] = {"records": [], "current": {"lt1": None, "lt2": None}, "next_id": 1, "estimates": [],
-                         "hr_max": None, "efforts": []}
+                         "hr_max": None, "efforts": [], "pushed": {}}
+PUSH_KINDS = ("hr", "power")
 
 __all__ = ["CONFIDENCES", "SOURCES", "THRESHOLDS", "R", "accept", "current", "log_estimate", "provenance", "remove",
-           "update_hr_max", "load", "transaction", "add_record", "add_effort", "derive", "due", "status"]
+           "update_hr_max", "load", "transaction", "add_record", "add_effort", "derive", "due", "status", "push_body",
+           "power_push_body", "stamp_push", "rides_since_push", "applied"]
 
 
 def zones_path() -> Path:
@@ -55,21 +59,26 @@ def _effort_ok(e: Any) -> bool:
 
 # --- store ---
 
+def _stamp_ok(stamp: Any) -> bool:
+    return isinstance(stamp, dict) and isinstance(stamp.get("at"), str) and isinstance(stamp.get("floors"), dict)
+
+
 def load() -> dict[str, Any]:
     path = zones_path()
     data = store.load_json(path, EMPTY, "cycling zones")
     records, cur, estimates = data.get("records"), data.get("current"), data.get("estimates")
-    hr_max, efforts = data.get("hr_max"), data.get("efforts", [])
+    hr_max, efforts, pushed = data.get("hr_max"), data.get("efforts", []), data.get("pushed", {})
     if (not isinstance(records, list)
             or not all(isinstance(r, dict) and isinstance(r.get("id"), int) and not isinstance(r["id"], bool) for r in records)
             or not isinstance(cur, dict) or not isinstance(estimates, list)
             or not all(isinstance(e, dict) for e in estimates) or not (hr_max is None or isinstance(hr_max, dict))
-            or not isinstance(efforts, list) or not all(_effort_ok(e) for e in efforts)):
+            or not isinstance(efforts, list) or not all(_effort_ok(e) for e in efforts)
+            or not isinstance(pushed, dict) or not all(_stamp_ok(v) for v in pushed.values())):
         raise PaceError("internal", "cycling zones has an unexpected shape",
                         hint=f"Inspect or move {path}; pace never overwrites it.")
     ids = {r["id"] for r in records}
     data["current"] = {t: (cur.get(t) if cur.get(t) in ids else None) for t in THRESHOLDS}
-    data["hr_max"], data["efforts"] = hr_max, efforts
+    data["hr_max"], data["efforts"], data["pushed"] = hr_max, efforts, pushed
     next_id = data.get("next_id")
     data["next_id"] = max(next_id if isinstance(next_id, int) and not isinstance(next_id, bool) else 1,
                           max(ids, default=0) + 1)
@@ -272,3 +281,110 @@ def status(data: dict[str, Any], *, today: date, garmin_zones: list[dict[str, An
         "efforts": copy.deepcopy(data["efforts"]),
         "garmin": {"hr": g_hr, "power": g_pw}, "in_sync": {"hr": hr_sync, "power": pw_sync},
     }
+
+
+# --- Garmin write (methods doc 11; plan Task 0, steps 7 and 8) ---
+
+def push_body(garmin_zones: Any, floors: dict[str, Any], *, hr_max: int | None) -> dict[str, Any]:
+    """The cycling HR-zones write: the CYCLING entry gets the five floors, as `zones.push_body` does for running
+    (`maxHeartRateUsed` replaced only by a higher cycling max, zone5Floor below the value sent, `changeState`
+    CHANGED). Without a CYCLING entry one is made from DEFAULT. The PUT replaces Garmin's whole list, so every
+    other entry is sent as read. Returns {"before", "after", "created", "body"}; `before` is null when created."""
+    entries = garmin_zones if isinstance(garmin_zones, list) else []
+    body = copy.deepcopy(entries)
+    entry = next((e for e in body if isinstance(e, dict) and e.get("sport") == HR_SPORT), None)
+    before = copy.deepcopy(entry)
+    if entry is None:
+        base = next((e for e in body if isinstance(e, dict) and e.get("sport") == FALLBACK_SPORT), None)
+        if base is None:
+            raise PaceError("endpoint_unavailable", f"Garmin's HR zones have no {HR_SPORT} or {FALLBACK_SPORT} entry",
+                            hint="Set the HR zones once in the Garmin Connect app, then push again; do not retry unchanged.")
+        entry = {**copy.deepcopy(base), "sport": HR_SPORT}
+        body.append(entry)
+    entry.update({k: floors[k] for k in zones.FLOOR_KEYS})
+    kept = entry.get("maxHeartRateUsed")
+    kept = kept if isinstance(kept, (int, float)) else None
+    if hr_max is not None and (kept is None or hr_max > kept):
+        entry["maxHeartRateUsed"] = kept = hr_max
+    if kept is None or floors["zone5Floor"] >= kept:
+        raise PaceError("bad_args", f"zone5Floor {floors['zone5Floor']} is not below the max HR to send {kept} ({HR_SPORT} entry)",
+                        hint="pace learns the cycling max HR from rides (`zones estimate --sport cycling`) and from "
+                             "lab records with --max-hr; push again once it is known.")
+    entry["changeState"] = "CHANGED"
+    return {"before": before, "after": entry, "created": before is None, "body": body}
+
+
+def power_push_body(garmin_power: Any, floors: dict[str, int]) -> dict[str, Any]:
+    """The power-zones write: Garmin's CYCLING entry gets the seven floors and CP as `functionalThresholdPower`
+    (floats, as Garmin stores them); every other entry and field is sent as read."""
+    entries = garmin_power if isinstance(garmin_power, list) else []
+    body = copy.deepcopy(entries)
+    entry = next((e for e in body if isinstance(e, dict) and e.get("sport") == HR_SPORT), None)
+    if entry is None:
+        raise PaceError("endpoint_unavailable", f"Garmin's power zones have no {HR_SPORT} entry",
+                        hint="Set a cycling FTP once in the Garmin Connect app, then push again; do not retry unchanged.")
+    before = copy.deepcopy(entry)
+    entry.update({k: float(floors[k]) for k in (*POWER_FLOOR_KEYS, "functionalThresholdPower")})
+    return {"before": before, "after": entry, "body": body}
+
+
+def stamp_push(data: dict[str, Any], kind: str, floors: dict[str, Any], *, at: datetime) -> None:
+    """Remember what was pushed and when (UTC), for the applied check of `status`."""
+    keys = zones.FLOOR_KEYS if kind == "hr" else (*POWER_FLOOR_KEYS, "functionalThresholdPower")
+    data["pushed"][kind] = {"at": at.strftime(STAMP_FORMAT), "floors": {k: floors[k] for k in keys}}
+
+
+def _source(row: dict[str, Any]) -> tuple[str, Any]:
+    return (str(row.get("manufacturer") or "unknown").lower(), row.get("deviceId"))
+
+
+def rides_since_push(data: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Per pushed kind, the newest ride of each source (manufacturer and device) that started after the push and
+    carries that measure; at most APPLIED_SOURCES per kind, newest first."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for kind, stamp in data["pushed"].items():
+        need = "averageHR" if kind == "hr" else "avgPower"
+        newest: dict[tuple[str, Any], dict[str, Any]] = {}
+        for r in rows:
+            start = str(r.get("startTimeGMT") or "")
+            if r.get(need) is None or start <= stamp["at"]:
+                continue
+            if start > str(newest.get(_source(r), {}).get("startTimeGMT") or ""):
+                newest[_source(r)] = r
+        out[kind] = sorted(newest.values(), key=lambda r: str(r["startTimeGMT"]), reverse=True)[:APPLIED_SOURCES]
+    return out
+
+
+def applied(data: dict[str, Any], rides: dict[str, list[dict[str, Any]]],
+            zone_times: dict[tuple[str, Any], Any]) -> dict[str, Any] | None:
+    """Whether the pushed floors reached the rides: per kind {"pushed_at", "rides": [{"activity", "date", "source",
+    "device_id", "virtual", "applied"}]}, `applied` true when the ride's zone boundaries equal the pushed floors,
+    false when they differ, null when its zone times could not be read. None when pace never pushed; a kind
+    never pushed is null; `rides` is empty while no ride was recorded since the push.
+
+    `zone_times` maps (kind, activity id) to Garmin's time-in-zone rows (`zoneNumber`, `zoneLowBoundary`)."""
+    if not data["pushed"]:
+        return None
+    out: dict[str, Any] = {}
+    for kind in PUSH_KINDS:
+        stamp = data["pushed"].get(kind)
+        if stamp is None:
+            out[kind] = None
+            continue
+        keys = zones.FLOOR_KEYS if kind == "hr" else POWER_FLOOR_KEYS
+        want = [stamp["floors"].get(k) for k in keys]
+        checked = []
+        for r in rides.get(kind, []):
+            rows = zone_times.get((kind, r.get("activityId")))
+            verdict = None
+            if isinstance(rows, list) and rows:
+                bounds = {z.get("zoneNumber"): z.get("zoneLowBoundary") for z in rows if isinstance(z, dict)}
+                got = [bounds.get(i) for i in range(1, len(keys) + 1)]
+                verdict = [R(g) if isinstance(g, (int, float)) else None for g in got] == want
+            source, device = _source(r)
+            t = r.get("activityType")
+            checked.append({"activity": r.get("activityId"), "date": str(r.get("startTimeLocal") or "")[:10], "source": source,
+                            "device_id": device, "virtual": (t.get("typeKey") if isinstance(t, dict) else t) == "virtual_ride",
+                            "applied": verdict})
+        out[kind] = {"pushed_at": stamp["at"], "rides": checked}
+    return out

@@ -1,7 +1,7 @@
 """Cycling zone store, derivation and due rule (methods doc sections 11 and 13)."""
 
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -149,3 +149,75 @@ def test_status_reads_the_cycling_entries_and_sync() -> None:
     assert synced["garmin"]["hr"]["sport"] == "CYCLING" and synced["in_sync"] == {"hr": True, "power": False}
     none = cz.status(data, today=TODAY, garmin_zones=None, garmin_power=None, rides_since=[])
     assert none["garmin"] == {"hr": None, "power": None} and none["in_sync"] == {"hr": None, "power": None}
+
+
+# --- Garmin write and applied check ---
+
+HR_FLOORS = {"zone1Floor": 107, "zone2Floor": 121, "zone3Floor": 134, "zone4Floor": 157, "zone5Floor": 171}
+DEFAULT = {"trainingMethod": "HR_MAX", "restingHeartRateUsed": 45, "zone1Floor": 96, "zone2Floor": 115, "zone3Floor": 134,
+           "zone4Floor": 153, "zone5Floor": 172, "maxHeartRateUsed": 191, "sport": "DEFAULT", "changeState": "UNCHANGED"}
+
+
+def test_push_body_creates_the_cycling_entry_from_default_and_keeps_the_rest() -> None:
+    running = {**DEFAULT, "sport": "RUNNING"}
+    plan = cz.push_body([DEFAULT, running], HR_FLOORS, hr_max=185)
+    made = {**DEFAULT, **HR_FLOORS, "sport": "CYCLING", "changeState": "CHANGED"}      # Garmin's higher max HR is kept
+    assert plan == {"before": None, "after": made, "created": True, "body": [DEFAULT, running, made]}
+    held = {**DEFAULT, "sport": "CYCLING", "maxHeartRateUsed": 180}
+    plan = cz.push_body([DEFAULT, held], HR_FLOORS, hr_max=185)
+    assert plan["created"] is False and plan["before"] == held and plan["body"][0] == DEFAULT
+    assert plan["after"] == {**held, **HR_FLOORS, "maxHeartRateUsed": 185, "changeState": "CHANGED"}
+    with pytest.raises(PaceError) as err:
+        cz.push_body([{**DEFAULT, "sport": "RUNNING"}], HR_FLOORS, hr_max=185)
+    assert err.value.code == "endpoint_unavailable"
+    with pytest.raises(PaceError) as err:
+        cz.push_body([{**DEFAULT, "maxHeartRateUsed": 171}], HR_FLOORS, hr_max=None)
+    assert err.value.code == "bad_args" and "zone5Floor 171 is not below the max HR to send 171" in err.value.message
+
+
+def test_power_push_body_writes_the_cycling_entry_only() -> None:
+    cycling = {"sport": "CYCLING", "functionalThresholdPower": 250.0, "zone1Floor": 0.0, "zone2Floor": 138.0, "zone3Floor": 188.0,
+               "zone4Floor": 225.0, "zone5Floor": 263.0, "zone6Floor": 300.0, "zone7Floor": 375.0, "userLocalTime": None}
+    rowing = {**cycling, "sport": "ROWING", "functionalThresholdPower": 194.0}
+    plan = cz.power_push_body([rowing, cycling], cz.power_floors(257))
+    after = {**cycling, "functionalThresholdPower": 257.0, "zone2Floor": 141.0, "zone3Floor": 193.0, "zone4Floor": 231.0,
+             "zone5Floor": 270.0, "zone6Floor": 308.0, "zone7Floor": 386.0}
+    assert plan == {"before": cycling, "after": after, "body": [rowing, after]}
+    assert all(isinstance(after[k], float) for k in (*cz.POWER_FLOOR_KEYS, "functionalThresholdPower"))
+    with pytest.raises(PaceError) as err:
+        cz.power_push_body([rowing], cz.power_floors(257))
+    assert err.value.code == "endpoint_unavailable"
+
+
+def zone_rows(floors):
+    return [{"zoneNumber": i, "secsInZone": 60.0, "zoneLowBoundary": f} for i, f in enumerate(floors, 1)]
+
+
+def test_applied_compares_the_newest_ride_of_each_source_with_the_pushed_floors(_home) -> None:
+    data = cz.load()
+    assert cz.applied(data, {}, {}) is None                              # pace never pushed
+    cz.stamp_push(data, "hr", HR_FLOORS, at=datetime(2026, 12, 10, 12, 0, tzinfo=UTC))
+    assert data["pushed"]["hr"] == {"at": "2026-12-10 12:00:00", "floors": HR_FLOORS}
+
+    def ride(rid, start, maker="GARMIN", device=7, kind="road_biking", **kw):
+        return {"activityId": rid, "startTimeGMT": start, "startTimeLocal": start, "manufacturer": maker, "deviceId": device,
+                "activityType": {"typeKey": kind}, "averageHR": 140.0, "avgPower": 200.0, **kw}
+    rows = [ride(1, "2026-12-10 11:00:00"), ride(2, "2026-12-11 08:00:00"), ride(3, "2026-12-12 08:00:00"),
+            ride(4, "2026-12-12 18:00:00", maker="ZWIFT", device=9, kind="virtual_ride"),
+            ride(5, "2026-12-13 08:00:00", device=8, averageHR=None)]
+    since = cz.rides_since_push(data, rows)
+    assert [r["activityId"] for r in since["hr"]] == [4, 3] and "power" not in since   # before the push, older, no HR: out
+    out = cz.applied(data, since, {("hr", 4): zone_rows([96, 115, 134, 153, 172]), ("hr", 3): zone_rows(HR_FLOORS.values())})
+    assert out["power"] is None and out["hr"]["pushed_at"] == "2026-12-10 12:00:00"
+    assert out["hr"]["rides"] == [
+        {"activity": 4, "date": "2026-12-12", "source": "zwift", "device_id": 9, "virtual": True, "applied": False},
+        {"activity": 3, "date": "2026-12-12", "source": "garmin", "device_id": 7, "virtual": False, "applied": True}]
+    assert [r["applied"] for r in cz.applied(data, since, {})["hr"]["rides"]] == [None, None]   # zone times unreadable
+    assert cz.applied(data, {"hr": []}, {})["hr"]["rides"] == []         # no ride since the push
+    with cz.transaction() as stored:
+        cz.stamp_push(stored, "power", cz.power_floors(257), at=datetime(2026, 12, 10, 12, 0, tzinfo=UTC))
+    assert cz.load()["pushed"]["power"]["floors"]["functionalThresholdPower"] == 257
+    (_home / "zones-cycling.json").write_text(json.dumps({**cz.EMPTY, "pushed": {"hr": {"at": 5}}}))
+    with pytest.raises(PaceError):
+        cz.load()
+

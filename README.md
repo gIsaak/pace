@@ -113,6 +113,7 @@ pace zones accept <record-id> --only lt2
 pace zones estimate --sport cycling          # critical power, HR-power line, drift (rides with power)
 pace zones analyze <activity-id> --sport cycling --test cp --save
 pace zones push --dry-run
+pace zones push --sport cycling --dry-run     # HR floors into the CYCLING entry, CP as FTP with the power floors
 pace load --weeks 8 --weeks-ahead 4
 pace export
 pace requests apply requests.json --dry-run

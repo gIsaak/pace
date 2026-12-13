@@ -6,7 +6,7 @@ Keyed: `date` takes `--from/--to/--days` (`plan status` and `workout calendar` t
 `--every N` on a per-day date-keyed read samples one day every N days.
 `pace training race-predictions` takes `--from/--to/--days` for one call over a range (latest prediction without them).
 `pace load --rows` returns the dashboard rows as data.
-Every zones command but `pace zones push` takes `--sport running|cycling` (default: `sport` in `config.toml`, else running); the two sports keep separate records, and cycling thresholds are HR and power.
+Every zones command takes `--sport running|cycling` (default: `sport` in `config.toml`, else running); the two sports keep separate records, and cycling thresholds are HR and power.
 Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (diary, plan, zones files); see `## Writes` in SKILL.md.
 
 ## Command map
@@ -107,7 +107,7 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | zones | `pace zones add` | none | (L) Record a threshold record (lab values as reported). |
 | zones | `pace zones accept` | none | (L) Make a record current (all thresholds, or `--only lt1` or `lt2`). |
 | zones | `pace zones remove` | none | (L) Delete a record. |
-| zones | `pace zones push` | none | (G) Write the current zones (five floors; max HR only when higher than the watch's) to the watch's DEFAULT and RUNNING HR zones; `--dry-run` reads the watch zones live and shows `before`, `after` and the body. |
+| zones | `pace zones push` | none | (G) Write the current zones (five floors; max HR only when higher than the watch's) to the watch's DEFAULT and RUNNING HR zones; `--dry-run` reads the watch zones live and shows `before`, `after` and the body. With `--sport cycling`: the HR floors into Garmin's CYCLING HR entry (added when absent) and CP as FTP with the seven power floors; `--only hr` or `--only power` pushes one set. |
 
 ## Workout DSL
 
@@ -126,7 +126,8 @@ Step types: warmup, cooldown, interval, recovery, rest.
 Each step ends on exactly one of `duration` (45s, 10m, 1h30m), `distance` (400m, 5.5km) or `open: true`.
 Targets (optional, one of): `pace` (min:sec per km, single or range), `hr` (`z1`..`z5` or a bpm range such as `140-150`), `power`, `cadence`.
 Use bpm ranges instead of `z1`..`z5` when `pace zones show` reports `in_sync` not true and both LT1 and LT2 have a current record.
-Only running with pace and HR-zone targets is live-verified.
+Live-verified (pushed, read back, deleted): running with pace and HR-zone targets; cycling with power, cadence and HR bpm-range targets and a distance step.
+Scheduling a ride workout and running it on a device are not yet verified.
 
 ## Presentation tables
 

@@ -6,7 +6,7 @@ running orchestrator's `Fetcher` (cache first, `--max-calls` as a hard cap, `Def
 """
 
 from collections.abc import Awaitable, Callable
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from pace import cycling as cy
@@ -15,13 +15,18 @@ from pace import thresholds, zones
 from pace.cache import Cache, CacheTracker
 from pace.commands import zones as zcmd
 from pace.commands._helpers import cached_call
-from pace.envelope import PaceError, Result
+from pace.envelope import PaceError, Result, log
 from pace.ratelimit import limiter
 from pace.sports import family
+from pace.writes import WriteSpec, run_write
 
 GARMIN_POWER_PATH = "/biometric-service/powerZones/sports/all"
 #: Cache key of the power-zones read, dropped by `zones push --sport cycling`.
 GARMIN_POWER_KEY = f"connectapi:{GARMIN_POWER_PATH}"
+GARMIN_POWER_PUT_PATH = "/biometric-service/powerZones/all"       # the GET path refuses PUT (405; plan Task 0, step 8)
+FTP_KEY = "get_cycling_ftp"                                       # cache key of `pace training cycling-ftp`
+ZONE_TIME_METHODS = {"hr": "get_activity_hr_in_timezones", "power": "get_activity_power_in_timezones"}
+ZONE_TIME_TTL = 86400                                             # as `pace activity hr-zones`, whose cache rows these share
 DRIFT_WEEKS = 12
 DRIFT_MAX_PICKS = 8       # C5 candidates examined, longest first (pace heuristic: bounds the calls)
 C2_EXTRA_PICKS = 6        # further rides read for C2 when it has too few segments
@@ -292,9 +297,21 @@ async def show(no_cache: bool) -> Result:
             due_error = f"activity list unreadable ({err.code}): {err.message}"
         hr = await zcmd._garmin_zones(cache, tracker, no_cache)
         power = await garmin_power(cache, tracker, no_cache)
+        since_push = cz.rides_since_push(data, rows)
+        zone_times = {}
+        for kind, rides in since_push.items():
+            for r in rides:
+                try:
+                    zone_times[(kind, r.get("activityId"))] = await cached_call(
+                        ZONE_TIME_METHODS[kind], r.get("activityId"), cache=cache, ttl=ZONE_TIME_TTL, tracker=tracker,
+                        refresh=no_cache)
+                except PaceError as err:
+                    if err.code == "auth_required":
+                        raise
     finally:
         cache.close()
     out = cz.status(data, today=today, garmin_zones=hr, garmin_power=power, rides_since=_rides_since(data, rows))
+    out["applied"] = cz.applied(data, since_push, zone_times)
     if due_error:
         out["due"], out["due_error"] = None, due_error
     return Result(out, tracker.report())
@@ -464,3 +481,73 @@ async def test_workout(kind: str) -> Result:
     est = next((e["lt1_power"] for e in reversed(data["estimates"]) if e.get("lt1_power") is not None), None)
     return Result({"workout": cy.test_workout(kind, lt1_power=power if power is not None else est,
                                               from_record=power is not None)})
+
+
+# --- Garmin write ---
+
+def _push_sets(only: str | None) -> tuple[dict[str, dict], dict[str, str], int | None]:
+    """What can be pushed: {"hr": HR floors, "power": power floors}, why a set is left out, and the cycling max HR."""
+    if only is not None and only not in cz.PUSH_KINDS:
+        raise zcmd._bad(f"--only must be one of {', '.join(cz.PUSH_KINDS)}, got {only!r}")
+    data = cz.load()
+    cur = cz.current(data)
+    hr_max = (data.get("hr_max") or {}).get("bpm")
+    derived = cz.derive(cur["lt1"], cur["lt2"], hr_max=hr_max)
+    sets: dict[str, dict] = {}
+    skipped: dict[str, str] = {}
+    for kind, floors, errors, need in (
+            ("hr", derived["floors"], derived["floor_errors"], "a current LT1 and a current LT2 record, both with HR"),
+            ("power", derived["power_floors"], derived["power_floor_errors"], "a current LT2 record with power")):
+        if only not in (None, kind):
+            continue
+        if floors is None:
+            skipped[kind] = f"needs {need}"
+        elif errors:
+            skipped[kind] = "the derived zones are invalid: " + "; ".join(errors)
+        else:
+            sets[kind] = floors
+    if not sets:
+        raise zcmd._bad("no cycling zones to push: " + "; ".join(f"{k} {v}" for k, v in skipped.items()),
+                        hint="See `pace zones show --sport cycling`; make records current with `pace zones accept ID --sport cycling`.")
+    return sets, skipped, hr_max
+
+
+async def push(dry_run: bool, only: str | None) -> Result:
+    """Write the cycling zones to Garmin: the five HR floors into the CYCLING HR entry, then CP as FTP with the
+    seven power floors. Each body is built on a live read; a set pace cannot derive is reported in `skipped`."""
+    sets, skipped, hr_max = _push_sets(only)
+    plans: dict[str, dict] = {}
+    if "hr" in sets:
+        live = await cached_call("connectapi", zcmd.GARMIN_ZONES_PATH, cache=None, ttl=0)
+        plans["hr"] = cz.push_body(live, sets["hr"], hr_max=hr_max)
+    if "power" in sets:
+        live = await cached_call("connectapi", GARMIN_POWER_PATH, cache=None, ttl=0)
+        plans["power"] = cz.power_push_body(live, sets["power"])
+    if dry_run:
+        return Result({"dry_run": True, "payload": plans, "skipped": skipped})
+    specs = {"hr": (zcmd.GARMIN_ZONES_PATH, (zcmd.GARMIN_ZONES_KEY,)),
+             "power": (GARMIN_POWER_PUT_PATH, (GARMIN_POWER_KEY, FTP_KEY))}
+    echo: dict[str, Any] = {}
+    for kind, plan in plans.items():
+        path, drop = specs[kind]
+        spec = WriteSpec(resource=f"cycling_{kind}_zones", action="update", method="connectapi", args=(path,),
+                         kwargs={"method": "PUT", "json": plan["body"]}, invalidate=drop)
+        try:
+            await run_write(spec, dry_run=False)
+        except PaceError as err:
+            if not echo:
+                raise
+            raise PaceError(err.code, f"{err.message} (the {', '.join(echo)} zones were written before this failed)",
+                            err.http, err.hint) from None
+        keys = zones.FLOOR_KEYS if kind == "hr" else (*cz.POWER_FLOOR_KEYS, "functionalThresholdPower")
+        echo[kind] = {"floors": {k: sets[kind][k] for k in keys}}
+        if kind == "hr":
+            echo[kind].update(created=plan["created"], max_hr=plan["after"].get("maxHeartRateUsed"))
+        try:
+            with cz.transaction() as data:
+                cz.stamp_push(data, kind, sets[kind], at=datetime.now(UTC))
+        except PaceError as err:        # the write landed on Garmin: a local failure must not report it as failed
+            log(f"push record not saved: {err.message}")
+            echo[kind]["applied_check"] = f"unavailable: {err.message}"
+    return Result({"action": "update", "resource": "cycling_zones", "id": None, "echo": {**echo, "skipped": skipped}})
+
