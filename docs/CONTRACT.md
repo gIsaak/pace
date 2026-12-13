@@ -742,7 +742,7 @@ Without `--only` each set pace can derive is pushed and the other is named in `s
 Success returns `{"action": "update", "resource": "cycling_zones", "id": null, "echo": {"hr": {"floors", "created", "max_hr"}, "power": {"floors"}, "skipped"}}` with only the sets written (`created` true when the `CYCLING` entry was added, `max_hr` the `maxHeartRateUsed` sent), drops the cached zone reads and the cached `training cycling-ftp`, and records what was pushed and when in `zones-cycling.json` (`pushed`) for `applied` in `zones show`.
 `--dry-run` makes the live reads and returns `{"dry_run": true, "payload": {"hr": {"before", "after", "created", "body"}, "power": {"before", "after", "body"}}, "skipped"}` (`before` null when the entry would be created).
 Refusals before any write: `bad_args` when no set can be derived, when the `--only` set cannot, or with `zone5Floor` not below the `maxHeartRateUsed` to be sent; `endpoint_unavailable` when Garmin's HR zones have neither a `CYCLING` nor a `DEFAULT` entry, or its power zones no `CYCLING` entry.
-Live-verified 2026-12-13 (plan Task 0): adding a `CYCLING` HR entry and an unchanged power-zones `PUT`; a power-zones write with changed values is not yet verified.
+Live-verified 2026-12-13: adding a `CYCLING` HR entry by a raw `PUT` (plan Task 0), and `zones push --sport cycling --only power` with changed values, read back as sent with the other sports' entries unchanged and `training cycling-ftp` showing the new FTP dated that day (`biometricSourceType` `MANUAL`); the HR set has not been pushed with this command, and `applied` has not yet seen a ride.
 
 ## Export
 
