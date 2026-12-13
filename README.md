@@ -10,7 +10,7 @@ Pace runs on Linux, macOS or WSL only, not native Windows.
 It needs Python 3.14, which uv fetches for you.
 
 ```bash
-uv tool install --python 3.14 git+https://github.com/MatteoDep/pace
+uv tool install --python 3.14 git+https://github.com/gIsaak/pace
 pace init ~/training
 cd ~/training
 pace auth login

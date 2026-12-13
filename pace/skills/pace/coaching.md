@@ -30,7 +30,7 @@ In trained cyclists, 6 weeks of polarized training (80/0/20 % of time in Z1/Z2/Z
 Hard sessions on consecutive days felt harder but kept their output: in 20 junior cross-country skiers, intervals bunched into fewer days covered the same distance as evenly spaced ones (736 vs 740 m per 4-min interval) with lower perceived recovery (4 vs 6 out of 10), and 3-week gains did not differ.
 Heart-rate-based recovery (HRV) takes at least 48 h after hard intervals, against up to 24 h after easy sessions.
 The measure changes the picture: the same 10 weeks of road cycling were 87 % easy by HR, 80 % by power and 45 % by session RPE.
-In practice: keep most running and riding below LT1 (check with `pace chart intensity` and `hr_zones_s`); polarized and pyramidal are both reasonable, let the user choose; the common error is doing easy days too hard; on the bike, threshold ("sweet spot") work is part of the week, not most of it; say whether a distribution comes from HR, power or RPE; space hard sessions about 48 h apart by default, and put hard days back to back only as a planned short block followed by easy days, pacing the later days by power, pace or RPE rather than HR.
+In practice: keep most running and riding below LT1 (check with `pace chart intensity`, `hr_zones_s` for runs and `power_bands_s` for rides); polarized and pyramidal are both reasonable, let the user choose; the common error is doing easy days too hard; on the bike, threshold ("sweet spot") work is part of the week, not most of it; say whether a distribution comes from HR, power or RPE; space hard sessions about 48 h apart by default, and put hard days back to back only as a planned short block followed by easy days, pacing the later days by power, pace or RPE rather than HR.
 Evidence: moderate (descriptive studies and small trials; the polarized vs pyramidal question is open); weak/expert opinion for 48 h between hard sessions (HRV recovery; spacing made no difference to gains in small trials).
 Sources:
 - Seiler S. 2010. What is best practice for training intensity and duration distribution in endurance athletes? Int J Sports Physiol Perform 5(3):276-291. https://doi.org/10.1123/ijspp.5.3.276 (abstract)
@@ -99,7 +99,7 @@ Sources: none verified
 The long ride builds durability, as the long run does; thresholds measured fresh shift during long sessions, so fresh zones do not describe the last hours of a long ride.
 In 51 trained cyclists, the rise in HR at a fixed power after about 2.5 h of steady riding (HR decoupling) tracked the fall in power at VT1 (r = -0.76).
 In U23 professionals, more time below VT1 went with better power after 2,000 kJ of work (correlation only); in well-trained cyclists, heavy strength training raised 5-min power after a 185-min ride.
-In practice: when cycling is a goal, include a weekly long easy ride and grow it step by step, as for the long run; on steady long rides with power, compare HR at similar power in the first and second halves (`pace activity details`) as a rough durability trend, not a threshold test.
+In practice: when cycling is a goal, include a weekly long easy ride and grow it step by step, as for the long run; on steady long rides with power, compare HR at similar power in the first and second halves (`pace zones analyze <activity id> --sport cycling --test drift` reports that drift for the steady part) as a rough durability trend, not a threshold test.
 Evidence: moderate for HR decoupling as a laboratory marker (pooled studies from one lab); weak/expert opinion for the half-vs-half field check and for the long ride itself.
 Sources:
 - Maunder E, Seiler S, Mildenhall MJ, Kilding AE, Plews DJ. 2021. The Importance of 'Durability' in the Physiological Profiling of Endurance Athletes. Sports Med 51(8):1619-1628. https://doi.org/10.1007/s40279-021-01459-0 (abstract)
@@ -181,7 +181,7 @@ Sources:
 
 ## Thresholds and zones
 
-Summary of the zones methods doc (https://github.com/MatteoDep/pace/blob/master/docs/superpowers/specs/2026-11-17-zones-methods.md), the normative source for formulas, gates and the full source log.
+Summary of the zones methods doc (https://github.com/gIsaak/pace/blob/master/docs/superpowers/specs/2026-11-17-zones-methods.md), the normative source for formulas, gates and the full source log.
 pace does all the arithmetic; the coach explains it.
 
 ### What the thresholds are
@@ -221,7 +221,7 @@ Evidence: weak/expert opinion (one athlete, one ramp).
 ### Zones, accept and retest
 
 Three zones: Z1 below LT1, Z2 between, Z3 at or above LT2; five watch floors (rule lt-5z-v1): 80 % and 90 % of LT1, LT1, LT2, and midway between LT2 and HRmax; only the LT1 and LT2 floors carry physiological meaning.
-HR is primary for zones (terrain distorts pace).
+In running, HR is primary for zones (terrain distorts pace); on the bike power is primary and HR second (Cycling power zones).
 A record becomes current only when the user accepts it; a lab record is current on entry and flagged expired after 6 months.
 Retest guidance: meaningful threshold changes take about 6-12 weeks in recreational runners and day-to-day HR at a given speed varies by 3-4 bpm, so pace calls a new estimate due every 28 days or after a race or a hard run, and a field test after 12 weeks or when the last two estimates both differ from the current record by 4 bpm or more.
 Evidence: strong that three-zone models anchored on LT1 and LT2 describe endurance training; weak/expert opinion for the exact five floors and retest intervals.
@@ -253,7 +253,7 @@ FTP (0.95 x best 20-min power) is close to a lactate threshold on average but of
 FTP is not a one-hour power: in one study 6 of 13 riders failed before 40 min, and the 20-to-60-min factor fell from 0.96 in professionals to 0.88 in recreational riders.
 CP comes from 3-5 maximal efforts of about 2-15 min; from ride files it is valid only when they hold such deliberate maximal efforts (standard error about 5 %), and W' from field data is not reliable.
 The 3-min all-out test is reliable but overestimates CP on average.
-In practice: ride power comes from the bike computer; take CP from 3 or more maximal efforts between about 2-3 and 15 min, call a CP from files without them a lower bound, give W' only as a rough figure, ask how any FTP the athlete quotes was measured, and never prescribe 60 min at FTP.
+In practice: ride power comes from the bike computer; take CP from 3 or more maximal efforts between about 2-3 and 15 min, call a CP from files without them a lower bound, give W' only as a rough figure, ask how any FTP the athlete quotes was measured, and never prescribe 60 min at FTP; after `pace zones push --sport cycling` the FTP on the watch or bike computer is pace's CP, not a 20-minute FTP.
 Evidence: moderate (a meta-analysis for CP vs MLSS; small agreement and validation studies for FTP and field CP; a meta-analysis of small, mixed studies for the 3-min test).
 Sources:
 - Micheli L, Lucertini F, Grossi T, Pogliaghi S, Keir DA, Ferri Marini C. 2025. Analysis of the factors influencing the proximity and agreement between critical power and maximal lactate steady state: a systematic review and meta-analyses. PeerJ 13:e19060. https://doi.org/10.7717/peerj.19060 (full text)
@@ -264,6 +264,46 @@ Sources:
 - Karsten B, Jobson SA, Hopker J, Stevens L, Beedie C. 2015. Validity and reliability of critical power field testing. Eur J Appl Physiol 115(1):197-204. https://doi.org/10.1007/s00421-014-3001-z (full text)
 - Pallares JG, Hernandez-Belmonte A, Valenzuela PL, Muriel X, Mateo-March M, Barranco-Gil D, Lucia A. 2022. Field-Derived Maximal Power Output in Cycling: An Accurate Indicator of Maximal Performance Capacity? Int J Sports Physiol Perform 17(11):1558-1564. https://doi.org/10.1123/ijspp.2022-0208 (abstract)
 - Quittmann OJ, Piehl MA. 2026. The 3-min all-out test in cycling: a systematic review and meta-analysis on its reliability and validity. Eur J Appl Physiol 126(9):4673-4691. https://doi.org/10.1007/s00421-026-06356-w (full text)
+
+## Cycling thresholds in pace
+
+Summary of the cycling zones methods doc (https://github.com/gIsaak/pace/blob/master/docs/superpowers/specs/2026-12-13-cycling-zones-methods.md), the normative source for formulas, gates and the full source log.
+`--sport cycling` on the zones commands works on the cycling records, which are kept apart from the running ones; their thresholds are HR and power.
+
+### How pace estimates them (`pace zones estimate --sport cycling`)
+
+LT2 power is critical power, fitted from the best 3-, 7- and 12-minute powers in the rides with power of the last 8 weeks (16 when those give no fit): three durations inside the 2-15 min range above, the set tested on ride files.
+A maximal effort of 2 to 15 min that the athlete declared (a `cp` test or a `race` effort) joins the fit as its own point.
+Without three declared maximal efforts the fit is flagged `lower_bound`, confidence low: ordinary rides rarely hold maximal efforts, so the true CP may be higher.
+LT2 HR is read off a line of HR against power from steady 6-minute segments (at least 8 segments from 3 rides), and only when those segments reach 90 % of CP; `indoor_offset_bpm` says how much higher HR ran on the trainer.
+LT1 comes from HR drift at steady power in long rides (steady stretches of 45 to 90 min, judged at 5 % drift); when no ride qualifies, pace falls back to 70 % of CP, flagged `proxy`, confidence low, and a drift test is due at once.
+The cycling max HR is the highest HR in the rides pace examined, a lower bound of the true one.
+
+### Field tests (`pace zones test-workout`, then `pace zones analyze`, both with `--sport cycling`)
+
+- `drift` (LT1): 60 min (at least 40) at constant power after a 15-min warm-up, on a trainer in ERG mode when possible; an HR drift under 3.5 % means below LT1 (retest 10 W higher), 3.5 to 5 % at LT1, over 5 % above it (retest 10 W lower).
+- `cp` (LT2): maximal efforts of 12, 7 and 3 min, each ridden as a lap, with at least 30 min easy between them or on separate days; it gives CP at medium confidence, not a lower bound, and W' only as a rough figure.
+- `race`: one all-out effort; 2 to 15 min is stored as a point for later CP fits, and 20 to 60 min gives an LT2 HR (the mean of its last 20 min) but no threshold power.
+
+In practice: show an estimate with its flags (`lower_bound`, `proxy`) and say which test would firm it up (the CP test for LT2, the drift test for LT1); ride the drift test at the proxy power, holding power and not HR, with a fan indoors, and not in heat, fasted or the day after a hard session.
+Evidence: moderate for CP from maximal efforts (field CP within about 5 % of the laboratory value); weak/expert opinion for CP from ordinary ride files, the HR-power line, the drift cut-offs and the 70 % proxy.
+Sources:
+- Karsten B, Jobson SA, Hopker J, Stevens L, Beedie C. 2015. Validity and reliability of critical power field testing. Eur J Appl Physiol 115(1):197-204. https://doi.org/10.1007/s00421-014-3001-z (full text)
+- Galan-Rioja MA, Gonzalez-Mohino F, Poole DC, Gonzalez-Rave JM. 2020. Relative Proximity of Critical Power and Metabolic/Ventilatory Thresholds: Systematic Review and Meta-Analysis. Sports Med 50(10):1771-1783. https://doi.org/10.1007/s40279-020-01314-8 (abstract)
+- Rothschild JA, Gallo G, Hamilton K, Stevenson JD, Dudley-Rode H, Charoensap T, Plews DJ, Kilding AE, et al. 2025. Durability of the moderate-to-heavy intensity transition can be predicted using readily available markers of physiological decoupling. Eur J Appl Physiol 125(10):2911-2920. https://doi.org/10.1007/s00421-025-05815-0 (full text)
+
+## Cycling power zones
+
+pace sets the seven power zones to Coggan's levels with FTP set to CP: floors at 0, 55, 75, 90, 105, 120 and 150 % (rule coggan-7z-v1).
+Garmin fills in the same floors by default and most training platforms derive them from an FTP; Coggan gives no percentage for level 7, and 150 % is Garmin's floor for it.
+The levels are a convention scaled on one number, not measured boundaries, and neither LT1 nor CP is one of their floors: LT1, on average about 30 % below CP, falls inside level 2, and CP inside level 4 (91-105 %).
+So time below LT1, from LT1 to CP and at or above CP cannot be summed from zone seconds; pace counts it from the power samples (`power_bands_s`).
+Garmin computes TSS and intensity factor against its FTP, so a push changes them for later rides.
+In practice: use the seven zones for what the watch or bike computer and other apps show, and `power_bands_s` to judge the distribution; write ride targets in watts against LT1 and CP (easy below LT1, threshold work just under CP, hard intervals above it), not as "zone 2" or "zone 4"; in another app, enter pace's CP as the FTP to get the same zones.
+Evidence: weak/expert opinion (the seven levels are a practitioner convention and no study validates the percentages; LT1 at about 70 % of CP is a group mean from one contested meta-analysis).
+Sources:
+- Coggan A. 2016, updated 2026. Cycling Power Zones Explained. TrainingPeaks. https://www.trainingpeaks.com/learn/articles/power-training-levels/ (full text)
+- Galan-Rioja MA, Gonzalez-Mohino F, Poole DC, Gonzalez-Rave JM. 2020. Relative Proximity of Critical Power and Metabolic/Ventilatory Thresholds: Systematic Review and Meta-Analysis. Sports Med 50(10):1771-1783. https://doi.org/10.1007/s40279-020-01314-8 (abstract)
 
 ## Cycling heart-rate zones
 

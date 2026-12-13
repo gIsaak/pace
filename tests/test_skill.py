@@ -21,7 +21,7 @@ DASH_TOOLS = ["Bash(pace diary show *)", "Bash(pace diary set checkin.weight_day
               "Read", "Artifact", "ArtifactData"]
 
 DESCRIPTION = (
-    "Use when the user talks about their running or other training, their Garmin data (runs, sleep, "
+    "Use when the user talks about their running, cycling or other training, their Garmin data (runs, rides, sleep, "
     "resting HR, weight, recovery), a training plan, thresholds or zones, how a workout went, or wants "
     "coaching, a check-in, a chart, or a workout on their watch. Drives the `pace` CLI and keeps the "
     "athlete diary, training plan and zones."
@@ -326,7 +326,7 @@ def test_dash_documented() -> None:
 
 def test_readme_gets_a_new_person_started():
     text = (ROOT / "README.md").read_text()
-    for phrase in ("uv tool install --python 3.14 git+https://github.com/MatteoDep/pace", "pace init ~/training",
+    for phrase in ("uv tool install --python 3.14 git+https://github.com/gIsaak/pace", "pace init ~/training",
                    "pace init ~/training --adopt", "uv tool upgrade pace-cli", "Linux, macOS or WSL", "GARMINTOKENS"):
         assert phrase in text, phrase
 
@@ -345,7 +345,7 @@ def test_template_starts_the_coach_except_for_dash():
 # Device brand names as whole words: a bare "polar" matches "polarized", "venu" matches "venue".
 ATHLETE_FACTS = re.compile(r"(?i)\b(forerunner|fenix|epix|vivoactive|venu|instinct|enduro|coros|polar|suunto)\b|"
                            r"this athlete|their ramp|2026-09-09")
-REPO = "https://github.com/MatteoDep/pace/blob/master/"
+REPO = "https://github.com/gIsaak/pace/blob/master/"
 
 
 def test_skills_hold_no_athlete_facts():

@@ -80,7 +80,7 @@ A result with no `id` comes from a document without a valid id: tell the athlete
 ## Add a view
 
 On the user's request only, never unprompted:
-1. `pace export --init` writes the default recipe and returns its path, `dashboard/recipe.json` in the athlete's data directory (refused, with that path in the message, when the file exists); add a recipe line for the new data to that file (recipe format: https://github.com/MatteoDep/pace/blob/master/docs/CONTRACT.md#recipe).
+1. `pace export --init` writes the default recipe and returns its path, `dashboard/recipe.json` in the athlete's data directory (refused, with that path in the message, when the file exists); add a recipe line for the new data to that file (recipe format: https://github.com/gIsaak/pace/blob/master/docs/CONTRACT.md#recipe).
 2. `pace export --check`, then `pace export` with a 10-minute timeout; read the new section's `stale` and row count in the summary.
 3. Run Refresh steps 2 to 4 so the new bundle is uploaded and the existing datasets point at it.
 4. Add the dataset `datasets/<id>` (file source on the new `/_blob/<id>`, loader `({answer}) => answer.datasets["<id>"].rows`) and the page section as in Change a view.
