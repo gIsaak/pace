@@ -24,6 +24,16 @@ def _zones(a: dict[str, Any]) -> list[Any]:
     return [a.get(f"hrTimeInZone_{i}") for i in range(1, 6)]
 
 
+def _power_zones(a: dict[str, Any]) -> list[Any] | None:
+    """Seconds in Garmin's seven power zones (null entries kept); None for an activity without any."""
+    zones = [a.get(f"powerTimeInZone_{i}") for i in range(1, 8)]
+    return zones if any(z is not None for z in zones) else None
+
+
+def _power(a: dict[str, Any]) -> dict[str, Any]:
+    return {"avg_power_w": a.get("avgPower"), "norm_power_w": a.get("normPower"), "power_zones_s": _power_zones(a)}
+
+
 def _pace(a: dict[str, Any]) -> float | None:
     speed = a.get("averageSpeed")
     return 1000 / speed if speed and speed > 0 else None
@@ -33,7 +43,7 @@ def _unplanned(a: dict[str, Any], effort: dict[int, dict]) -> dict[str, Any]:
     e = effort.get(a["activityId"], {})
     return {"activity_id": a["activityId"], "type": _type(a), "sport": family(_type(a)),
             "duration_s": _duration(a), "distance_m": a.get("distance"), "avg_hr": a.get("averageHR"), "hr_zones_s": _zones(a),
-            "rpe": e.get("rpe"), "feel": e.get("feel")}
+            **_power(a), "rpe": e.get("rpe"), "feel": e.get("feel")}
 
 
 def _actual(a: dict[str, Any], effort: dict[int, dict]) -> dict[str, Any]:
@@ -41,14 +51,14 @@ def _actual(a: dict[str, Any], effort: dict[int, dict]) -> dict[str, Any]:
     return {"activity_id": a["activityId"], "type": _type(a), "duration_s": _duration(a),
             "distance_m": a.get("distance"), "elevation_m": a.get("elevationGain"),
             "avg_pace_s_per_km": _pace(a), "avg_hr": a.get("averageHR"), "hr_zones_s": _zones(a),
-            "rpe": e.get("rpe"), "feel": e.get("feel")}
+            **_power(a), "rpe": e.get("rpe"), "feel": e.get("feel")}
 
 
 def _stub(activity_id: int) -> dict[str, Any]:
     """A manual link to an activity outside the fetched rows: only the id is known."""
     return {"activity_id": activity_id, "type": None, "duration_s": None, "distance_m": None,
             "elevation_m": None, "avg_pace_s_per_km": None, "avg_hr": None, "hr_zones_s": None,
-            "rpe": None, "feel": None}
+            "avg_power_w": None, "norm_power_w": None, "power_zones_s": None, "rpe": None, "feel": None}
 
 
 def _differs(target: float | None, actual: float | None) -> bool:

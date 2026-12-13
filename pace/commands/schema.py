@@ -7,7 +7,7 @@ import typer
 from pace import __version__, fit
 from pace import pagerequests as preq
 from pace import zones as zonesmod
-from pace.commands.activity import ACTIVITY_GEAR_FIELDS, LIST_FIELDS
+from pace.commands.activity import ACTIVITY_GEAR_FIELDS, LIST_FIELDS, ZONE_TIME_HELP
 from pace.commands.zones import ANALYZE_TESTS, DEFAULT_MAX_CALLS, DEFAULT_WEEKS, F3_RECENT_DAYS, TESTS
 from pace.commands.workout import WORKOUT_LIST_FIELDS
 from pace.diary import (GEAR_DEFAULT, KINDS, PROFILE_KEYS, REF_PATTERN, SETTINGS_KEYS, UNIT_SYSTEMS,
@@ -108,6 +108,10 @@ STATIC_COMMANDS: list[dict[str, Any]] = [
      "series": [], "ttl_s": 0, "write": True},
     {"name": "activity splits", "help": "Laps / splits of one activity.", "keyed": "id", "args": ["ACTIVITY_ID"],
      "flags": SHAPE_FLAGS, "default_fields": [], "series": [], "ttl_s": 86400},
+    {"name": "activity hr-zones", "help": ZONE_TIME_HELP.format(what="HR", n="five", unit="bpm"), "keyed": "id",
+     "args": ["ACTIVITY_ID"], "flags": SHAPE_FLAGS, "default_fields": [], "series": [], "ttl_s": 86400},
+    {"name": "activity power-zones", "help": ZONE_TIME_HELP.format(what="power", n="seven", unit="W"), "keyed": "id",
+     "args": ["ACTIVITY_ID"], "flags": SHAPE_FLAGS, "default_fields": [], "series": [], "ttl_s": 86400},
     {"name": "activity details", "help": "Per-sample metrics as one bucketed table (cols: t, hr, speed_mps, dist_m, elev_m, cadence, power_w).",
      "keyed": "id", "args": ["ACTIVITY_ID"], "flags": ["--bucket", "--raw", "--no-cache"], "default_fields": [],
      "series": ["table"], "ttl_s": 86400},
@@ -227,8 +231,8 @@ STATIC_COMMANDS: list[dict[str, Any]] = [
 
 #: Static commands a dashboard recipe may run: read-only and free of file output. Everything else is refused.
 EXPORTABLE_STATIC = frozenset({
-    "activity list", "activity show", "activity gear", "activity splits", "activity details", "activity weather",
-    "activity last", "load", "plan show", "plan status", "wellness sleep-range", "log weight list", "log bp list",
+    "activity list", "activity show", "activity gear", "activity splits", "activity hr-zones",
+    "activity power-zones", "activity details", "activity weather", "activity last", "load", "plan show", "plan status", "wellness sleep-range", "log weight list", "log bp list",
     "workout list", "workout show", "workout calendar", "zones show",
 })
 EXPORT_REFUSED_FLAGS = REFUSED_FLAGS

@@ -46,3 +46,9 @@ def test_race_predictions_help_names_the_range() -> None:
     # `pace schema` is the coach's authority on what a command returns
     spec = next(s for s in REGISTRY if s.command == "training race-predictions")
     assert "the latest" in spec.help and "one row per day over --from/--to/--days" in spec.help
+
+
+def test_cycling_ftp_is_a_training_read() -> None:
+    spec = next(s for s in REGISTRY if s.command == "training cycling-ftp")
+    assert spec.method == "get_cycling_ftp" and spec.dated is None
+    assert "functionalThresholdPower" in spec.default_fields and "userProfilePK" not in spec.default_fields

@@ -379,10 +379,12 @@ Activities are read with `get_activities_by_date` for `from` to `min(to, today)`
 `data = {"days", "totals", "intensity_planned_s", "intensity_missing"}`.
 Each day `{"date", "sessions", "unplanned"}`; days with neither are omitted.
 A session entry is `{"id", "title", "sport", "intensity", "status", "target", "stale", "actual"}`.
-`actual` is null or `{"activity_id", "type", "duration_s", "distance_m", "elevation_m", "avg_pace_s_per_km", "avg_hr", "hr_zones_s", "rpe", "feel"}`.
+`actual` is null or `{"activity_id", "type", "duration_s", "distance_m", "elevation_m", "avg_pace_s_per_km", "avg_hr", "hr_zones_s", "avg_power_w", "norm_power_w", "power_zones_s", "rpe", "feel"}`.
 `avg_pace_s_per_km` is `1000 / averageSpeed`, null when the speed is 0.
 `hr_zones_s` holds the seconds in Garmin's five watch zones (null entries kept); `duration_s` is the moving time when above 0, else the elapsed time.
-An `unplanned` entry is an activity no session took: `{"activity_id", "type", "sport", "duration_s", "distance_m", "avg_hr", "hr_zones_s", "rpe", "feel"}`.
+`avg_power_w` and `norm_power_w` are the list row's `avgPower` and `normPower`, null without a power sensor; `power_zones_s` holds the seconds in Garmin's seven power zones (null entries kept), null when the row has none.
+Both zone lists use the floors Garmin applied to that activity, which are pace's only after a `zones push`.
+An `unplanned` entry is an activity no session took: `{"activity_id", "type", "sport", "duration_s", "distance_m", "avg_hr", "hr_zones_s", "avg_power_w", "norm_power_w", "power_zones_s", "rpe", "feel"}`.
 
 Each activity is used at most once, matched in this order:
 1. A session's manual `activity_id` wins and never falls back; if the activity is not in the fetched rows, or an earlier session (by date, then id) already linked the same activity, the session is `done` with only `activity_id` set in `actual`.

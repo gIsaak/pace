@@ -16,7 +16,9 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | activity | `pace activity last` | none | What was my most recent activity? |
 | activity | `pace activity show` | id | How did this activity go (summary, RPE and feel when set)? |
 | activity | `pace activity splits` | id | What were the laps or splits? |
-| activity | `pace activity details` | id | How did HR, pace, elevation and cadence evolve through the activity? |
+| activity | `pace activity hr-zones` | id | How long was I in each of Garmin's five HR zones, and which floors did it apply? |
+| activity | `pace activity power-zones` | id | How long was I in each of Garmin's seven power zones, and which floors did it apply? |
+| activity | `pace activity details` | id | How did HR, pace, elevation, cadence and power evolve through the activity? |
 | activity | `pace activity weather` | id | What was the weather during it? |
 | activity | `pace activity gear` | id | Which gear was linked to it? |
 | activity | `pace activity effort` | id | (G) Set RPE (1-10) and/or feel on one activity. |
@@ -81,6 +83,7 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | training | `pace training hill-score` | date | Hill score. |
 | training | `pace training fitness-age` | date | Fitness age. |
 | training | `pace training race-predictions` | date | Predicted 5k, 10k, half and marathon times. |
+| training | `pace training cycling-ftp` | none | Which cycling FTP does Garmin hold, from when and from which source? |
 | wellness | `pace wellness sleep-range` | date | How did I sleep over these nights (stages, resting HR)? One call per 28 days. |
 | wellness | `pace wellness sleep` | date | Sleep of one night in detail (stages, overnight HR, respiration). |
 | wellness | `pace wellness summary` | date | Daily steps, calories, distance, floors, resting HR. |

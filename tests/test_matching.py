@@ -137,3 +137,23 @@ def test_closest_pairing_is_relative() -> None:
                 [act(10, duration=700, distance=20500.0), act(11, duration=3000, distance=50000.0)], today=TODAY)
     s = sessions_of(out)
     assert s[2]["actual"]["activity_id"] == 10 and s[1]["actual"]["activity_id"] == 11
+
+
+def test_power_actuals_for_rides() -> None:
+    zones = {f"powerTimeInZone_{i}": float(i) for i in range(1, 8)}
+    ride = act(10, type_="road_biking", avgPower=189.0, normPower=223.4, **zones)
+    out = match([sess(1, sport="cycling", duration=3000)], [ride, act(11, type_="virtual_ride", avgPower=150.0)],
+                today=TODAY)
+    actual = sessions_of(out)[1]["actual"]
+    assert actual["avg_power_w"] == 189.0 and actual["norm_power_w"] == 223.4
+    assert actual["power_zones_s"] == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+    un = out["days"][0]["unplanned"][0]
+    assert un["activity_id"] == 11 and un["sport"] == "cycling"
+    assert un["avg_power_w"] == 150.0 and un["norm_power_w"] is None and un["power_zones_s"] is None
+
+
+def test_no_power_gives_null_power_actuals() -> None:
+    out = match([sess(1, duration=3000), sess(2, day="2026-11-15", activity_id=99)], [act(10)], today=TODAY)
+    s = sessions_of(out)
+    for actual in (s[1]["actual"], s[2]["actual"]):  # a run without power, and a stub
+        assert actual["avg_power_w"] is None and actual["norm_power_w"] is None and actual["power_zones_s"] is None

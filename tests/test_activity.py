@@ -264,3 +264,43 @@ def test_effort_bad_args(fake_api, argv) -> None:
     res = runner.invoke(app, argv)
     assert res.exit_code == 2 and json.loads(res.stdout)["error"]["code"] == "bad_args"
     assert fake_api["calls"] == []
+
+
+def _ride(**kw) -> dict:
+    return {"activityId": 7, "activityName": "ride", "activityType": {"typeKey": "road_biking"},
+            "distance": 40000.0, "duration": 5400.0, "averageHR": 140, "averageSpeed": 7.4,
+            "averageBikingCadenceInRevPerMinute": 85.0, "avgPower": 189.0, "normPower": 223.0,
+            "trainingStressScore": 138.7, "intensityFactor": 0.89, "maxAvgPower_300": 300,
+            "powerTimeInZone_1": 100.0, **kw}
+
+
+def test_list_shows_ride_fields_when_present(fake_api) -> None:
+    fake_api["payload"] = lambda m, a, kw: [_ride(), *_acts(1)]
+    ride, run_ = json.loads(runner.invoke(app, ["list"]).stdout)["data"]
+    assert ride["activityType"] == "road_biking"
+    assert {k: ride[k] for k in ("averageBikingCadenceInRevPerMinute", "avgPower", "normPower",
+                                 "trainingStressScore", "intensityFactor")} == {
+        "averageBikingCadenceInRevPerMinute": 85.0, "avgPower": 189.0, "normPower": 223.0,
+        "trainingStressScore": 138.7, "intensityFactor": 0.89}
+    # the power curve and the zone seconds stay behind --fields
+    assert "maxAvgPower_300" not in ride and "powerTimeInZone_1" not in ride
+    assert not {"avgPower", "normPower", "averageBikingCadenceInRevPerMinute"} & run_.keys()
+
+
+def test_list_fields_reach_the_power_curve(fake_api) -> None:
+    fake_api["payload"] = lambda m, a, kw: [_ride()]
+    doc = json.loads(runner.invoke(app, ["list", "--fields", "activityId,maxAvgPower_300"]).stdout)
+    assert doc["data"] == [{"activityId": 7, "maxAvgPower_300": 300}]
+
+
+@pytest.mark.parametrize("name,method", [("hr-zones", "get_activity_hr_in_timezones"),
+                                         ("power-zones", "get_activity_power_in_timezones")])
+def test_zone_time_commands_pass_id(fake_api, name, method) -> None:
+    zones = [{"zoneNumber": 1, "secsInZone": 120.5, "zoneLowBoundary": 0},
+             {"zoneNumber": 2, "secsInZone": 60.0, "zoneLowBoundary": 138}]
+    fake_api["payload"] = lambda m, a, kw: zones
+    res = runner.invoke(app, [name, "123"])
+    doc = json.loads(res.stdout)
+    assert res.exit_code == 0 and doc["command"] == f"activity {name}"
+    assert fake_api["calls"][-1][:2] == (method, (123,))
+    assert doc["data"] == zones

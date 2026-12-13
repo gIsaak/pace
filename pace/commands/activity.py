@@ -1,4 +1,4 @@
-"""Activity commands: list, show, gear, splits, details, weather, last, export, effort."""
+"""Activity commands: list, show, gear, splits, hr-zones, power-zones, details, weather, last, export, effort."""
 
 import asyncio
 from collections.abc import Callable
@@ -33,6 +33,8 @@ LIST_FIELDS: tuple[str, ...] = (
     "activityId", "activityName", "activityType", "startTimeLocal", "duration", "distance",
     "averageHR", "maxHR", "elevationGain", "averageSpeed", "aerobicTrainingEffect",
     "anaerobicTrainingEffect", "activityTrainingLoad", "calories",
+    # rides (a row carries them only when the sensor was there; an absent key is not emitted)
+    "averageBikingCadenceInRevPerMinute", "avgPower", "normPower", "trainingStressScore", "intensityFactor",
 )
 
 # Garmin per-sample metric key -> column name in `activity details`.
@@ -112,6 +114,11 @@ def list_(
     run(cmd, args, work)
 
 
+#: Help of `activity hr-zones` and `activity power-zones` (also their `pace schema` entries).
+ZONE_TIME_HELP = ("Seconds in each of Garmin's {n} {what} zones for one activity, with the zone floors ({unit}) that "
+                  "were applied to it (the device's or account's zones at that time, not pace's).")
+
+
 def _by_id(name: str, method: str, help_: str, default_fields: tuple[str, ...] = (),
            transform: Callable[[Any], Any] | None = None, ttl: int = DETAIL_TTL) -> None:
     def command(activity_id: int = typer.Argument(..., metavar="ACTIVITY_ID"),
@@ -146,6 +153,8 @@ _by_id("show", "get_activity", "One activity: summary metrics, plus rpe (1-10) a
        transform=with_effort)
 _by_id("gear", "get_activity_gear", "Gear linked to one activity.", default_fields=ACTIVITY_GEAR_FIELDS, ttl=GEAR_TTL)
 _by_id("splits", "get_activity_splits", "Laps / splits of one activity.")
+_by_id("hr-zones", "get_activity_hr_in_timezones", ZONE_TIME_HELP.format(what="HR", n="five", unit="bpm"))
+_by_id("power-zones", "get_activity_power_in_timezones", ZONE_TIME_HELP.format(what="power", n="seven", unit="W"))
 _by_id("weather", "get_activity_weather", "Weather during one activity.")
 
 
