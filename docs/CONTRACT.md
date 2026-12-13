@@ -706,7 +706,8 @@ Each sport has its own file and nothing is copied between them: cycling uses `$P
 The methods, formulas and evidence are in `docs/superpowers/specs/2026-12-13-cycling-zones-methods.md`.
 Running output is unchanged; every cycling `data` carries `"sport": "cycling"`.
 
-File shape: `{"records", "current", "next_id", "estimates", "hr_max", "efforts"}` (no `h4`: cycling uses no alpha1).
+File shape: `{"records", "current", "next_id", "estimates", "hr_max", "efforts", "pushed"}` (no `h4`: cycling uses no alpha1).
+`pushed` is `{"hr"?, "power"?}`, each `{"at", "floors"}`: when `zones push --sport cycling` last wrote that set (UTC, `YYYY-MM-DD HH:MM:SS`) and the floors it sent; a set never pushed has no key.
 A record is as in running with `lt1` and `lt2` as `{"hr", "power_w"}` and `cp_w`, `w_prime_j` in place of `cs_mps`, `d_prime_m`.
 An `estimates` entry is `{"date", "lt1_hr", "lt2_hr", "lt1_power", "lt2_power", "p_420", "p_720", "methods", "confidence", "partial", "c2"}`; `p_420` and `p_720` are the best 7- and 12-minute powers found, and `c2` the HR-power line `{"a", "b", "see", "n", "n_rides", "p_min", "p_max", "indoor_offset_bpm"}` or null.
 An `efforts` entry is a maximal effort the user declared, stored by `zones analyze --save`: `{"activity", "date", "duration_s", "power_w"}`, one per activity and duration.
@@ -718,25 +719,26 @@ An `efforts` entry is a maximal effort the user declared, stored by `zones analy
 `garmin` is `{"hr", "power"}`: Garmin's HR-zone entry rides are zoned from (`CYCLING`, else `DEFAULT`) and Garmin's cycling power-zone entry (`connectapi /biometric-service/powerZones/sports/all`, 5 minutes); `in_sync` is `{"hr", "power"}`, and `hr` is false while the entry read is `DEFAULT`.
 `efforts` lists the stored efforts; there is no `h4`.
 `applied` says whether floors pace pushed reached the rides recorded since: null when pace never pushed, else `{"hr", "power"}`, each null (that set never pushed) or `{"pushed_at", "rides"}`.
-`pushed_at` is UTC (`YYYY-MM-DD HH:MM:SS`); `rides` holds the newest ride of each source (`manufacturer` and `deviceId`) started after the push that has the measure, at most three, newest first: `{"activity", "date", "source", "device_id", "virtual", "applied"}`.
+`pushed_at` is UTC (`YYYY-MM-DD HH:MM:SS`); `rides` holds the newest ride (cycling family only) of each source (`manufacturer` and `deviceId`) started after the push that has the measure, at most three, newest first: `{"activity", "date", "source", "device_id", "virtual", "applied"}`.
 `applied` in a ride is true when the zone boundaries Garmin reports for it (`activity hr-zones`, `activity power-zones`: `zoneLowBoundary`) equal the pushed floors, false when they differ and null when they could not be read; `rides` is empty while no ride was recorded since the push.
 A false right after a push can mean the device had not synced the new zones before the ride; a device that keeps reporting false does not follow the `CYCLING` entry.
 The check costs one Garmin read per ride listed and set (cached for a day).
 `due.estimate` is also true when a ride since the last complete estimate has `maxAvgPower_300` above that estimate's `p_420` or `maxAvgPower_600` above its `p_720`; a current LT1 record from the proxy (below) is an estimate, so `due.field_test.lt1` is true until a drift test is saved.
+What counts as a field test: for LT1 a `CF1` record; for LT2 a `CF2` record, or stored efforts of the last 8 weeks that can carry the critical-power fit (three or more of 120 to 900 s, the shortest at most 300 s and the longest at least 600 s), dated by the newest of them. A time-trial HR record (`tt`) is not an LT2 field test.
 
 `zones estimate --sport cycling` examines only rides whose list row has `avgPower`.
 `data` is `{"sport", "lt1", "lt2", "methods": {"C1", "C2", "C3", "C5"}, "rides_used", "rides_skipped", "deferred", "calls", "estimated_seconds", "hr_max", "weeks", "extended", "summary", "record", "saved", "save_refused"}`.
 `lt2` is `{"status", "power_w", "hr", "method": "C1"|"C1+C2", "confidence", "lower_bound", "notes", "reasons"}`: `power_w` is critical power from the best 180, 420 and 720 s efforts, `lower_bound` true unless three stored efforts of 120 to 900 s (the shortest at most 300 s, the longest at least 600 s) carry the fit, and `hr` is read off the HR-power line only when its segments reach 0.90 x CP.
 `lt1` is `{"status", "hr", "power_w", "method": "C5"|"C3", "confidence", "proxy", "notes", "reasons", "suggest"}`: `C5` (HR drift at steady power in long rides) when it gives an estimate, else `C3`, 0.70 x CP with `proxy: true` and confidence low; `suggest` names the drift test (`{"test": "CF1", "power_w"}`) for a proxy or a missing LT1.
-A deferred read is `{"kind": "list"|"ride", "id", "group": "effort"|"drift"|"steady"}`, with `error` when a `rate_limited` or `network` failure stopped further calls.
+A deferred read is `{"kind": "ride", "id", "group": "effort"|"drift"|"steady"}` or `{"kind": "list"}` (the activity list has no id or group), with `error` when a `rate_limited` or `network` failure stopped further calls.
 `rides_used` entries are `{"id", "date", "env": "indoor"|"outdoor", "hr_source": "strap"|"unknown"|"wrist"|null, "groups"}`: `unknown` is a virtual ride (its file names no sensor; it is used), `wrist` needs `--include-wrist` for the HR methods, and null means the HR source was not read.
 `--retry-h4` is `bad_args`.
 
 `zones analyze ID --sport cycling --test drift|cp|race` needs power samples (`bad_args` without); `--treadmill` is `bad_args`.
 `drift` returns `{"status", "drift_pct", "verdict", "uneven_power", "power_cv", "lt1": {"hr", "power_w"}|null, "retest_power_w", "saveable", "confidence", "halves", "bounds", "duration_s", "temperature", "reasons"}` and saves an LT1 record (`method` `CF1`) only for "at LT1" with even power.
-`cp` reads the three efforts from the laps (a lap within 15 % of 180, 420 or 720 s; the hardest matching lap counts) and returns `{"status", "efforts", "cp_w", "w_prime_j", "power_w", ...}`; it saves an LT2 record (`method` `CF2`, HR from the stored HR-power line when it reaches CP).
+`cp` reads the three efforts from the laps (a lap within 15 % of 180, 420 or 720 s; the hardest matching lap counts) and returns `{"status", "efforts", "cp_w", "w_prime_j", "power_w", ...}`; it saves an LT2 record (`method` `CF2`, HR from the stored HR-power line when its segments reach 0.90 x CP, else null).
 `race` returns `class` `effort` (120 to 900 s: a critical-power point, no record), `tt` (1200 to 3600 s: an LT2 record with HR from the last 1200 s and no power, `ftp_20min_rule_w` for comparison) or `check`.
-With `--save`, `efforts_saved` lists the efforts stored as critical-power points (the valid efforts of a `cp` test, or the one `effort`), which happens even when no record is saved.
+With `--save`, `efforts_saved` lists the efforts stored as critical-power points (the valid efforts of a `cp` test, or the one `effort`), which happens even when no record is saved; a `cp` test with three valid efforts whose fit is rejected stores none.
 `zones test-workout drift|cp --sport cycling` returns a cycling workout DSL; the drift target is the current LT1 power, else the newest estimate's, else none.
 
 ### `zones push`

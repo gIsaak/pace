@@ -53,6 +53,8 @@ async def ride_bands(rows: list[dict], *, today: date, cache: Cache, tracker: Ca
         except PaceError as err:
             if err.code == "auth_required":
                 raise
+            if err.code in ("rate_limited", "network"):     # no further calls: the rides left come from the cache or are missing
+                fetcher.max_calls = fetcher.calls
             out["missing"].append(rid)
             continue
         bands = cy.power_bands(cy.samples(details), th["lt1_w"], th["cp_w"])

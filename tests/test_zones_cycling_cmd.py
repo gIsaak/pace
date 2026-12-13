@@ -504,3 +504,15 @@ def test_show_reports_whether_pushed_floors_were_applied(garmin, _home) -> None:
     assert [(r["activity"], r["applied"]) for r in out["power"]["rides"]] == [(3, None), (2, True)]
     assert len([c for c in garmin["calls"] if c[0] in zc.ZONE_TIME_METHODS.values()]) == 4
 
+
+def test_cp_test_reads_no_hr_past_the_line_and_stores_no_efforts_of_a_rejected_fit(garmin, _home) -> None:
+    with cz.transaction() as data:
+        cz.log_estimate(data, {"date": day(9), "partial": False, "c2": {"a": 80.0, "b": 0.30, "p_min": 120.0, "p_max": 180.0}})
+    garmin["details"] = {8: details((1200, 120), (720, 275), (1800, 100), (420, 290), (1800, 100), (180, 330), hr=lambda t: 150)}
+    garmin["splits"] = lap_dtos(1200, 720, 1800, 420, 1800, 180)
+    out = run("analyze", "8", "--sport", "cycling", "--test", "cp", "--save")
+    assert out["saved"]["lt2"] == {"hr": None, "power_w": 257} and len(out["efforts_saved"]) == 3   # the line stops at 180 W
+    garmin["details"] = {9: details((1200, 120), (720, 270), (1800, 100), (420, 275), (1800, 100), (180, 280), hr=lambda t: 150)}
+    flat = run("analyze", "9", "--sport", "cycling", "--test", "cp", "--save", "--no-cache")
+    assert flat["status"] == "rejected" and flat["saved"] is None and flat["efforts_saved"] == []
+    assert {e["activity"] for e in cz.load()["efforts"]} == {8}

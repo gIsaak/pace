@@ -402,9 +402,9 @@ def _field_record(test: str, a: dict, *, activity_id: int, day: date, env: str, 
         base.update(method="CF1", lt1=a["lt1"])
         details.update(drift_pct=a["drift_pct"], power_cv=a["power_cv"], temperature=a["temperature"])
     elif test == "cp":
-        hr = cy.hr_at(line, a["cp_w"])
+        hr = cy.hr_at_cp(line, a["cp_w"])
         if hr is None:
-            notes.append("no HR-power line reaches CP: LT2 HR unknown")
+            notes.append(f"no HR-power line reaches {cy.C2_REACH} x CP: LT2 HR unknown")
         base.update(method="CF2", lt2={"hr": hr, "power_w": a["power_w"]}, cp_w=a["cp_w"], w_prime_j=a["w_prime_j"])
         details.update(efforts=a["efforts"], c2=line)
     else:
@@ -449,7 +449,9 @@ async def analyze(activity_id: int, *, test: str, laps_opt: str | None, save: bo
     candidate, refusal = _field_record(test, analysis, activity_id=activity_id, day=day, env=env,
                                        wrist=source == "wrist", line=_stored_line(snap))
     top = thresholds.max_hr(table) if source != "wrist" else None
-    points = (analysis["efforts"] if test == "cp"
+    # A CP test whose three efforts gave no valid fit stores none of them: a full set carries later estimates alone.
+    keep_cp = test == "cp" and (analysis["status"] == "ok" or len(analysis["efforts"]) < cy.DECLARED_MIN)
+    points = (analysis["efforts"] if keep_cp
               else [analysis] if test == "race" and analysis.get("effort_point") else [])
     saved, efforts_saved = None, []
     with cz.transaction() as data:

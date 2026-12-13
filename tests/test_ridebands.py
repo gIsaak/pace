@@ -83,3 +83,11 @@ def test_bands_per_ride_newest_first_with_a_cap_and_the_cache(garmin) -> None:
     assert out["bands"][1] == {"below_lt1": 600, "lt1_cp": 300, "above_cp": 0} and out["missing"] == []
     assert sorted(c[1][0] for c in garmin["calls"]) == [1, 3]              # ride 2 came from the cache
     assert bands(rows, max_calls=0)["missing"] == [] and len(garmin["calls"]) == 2
+
+
+def test_a_throttled_or_unreachable_garmin_stops_further_calls(garmin) -> None:
+    thresholds()
+    garmin["details"] = {1: details((60, 100)), 2: details((60, 100)), 3: details((60, 100))}
+    garmin["errors"][3] = ApiError("rate_limited", "429", 429)
+    out = bands([row(1, "2026-12-08"), row(2, "2026-12-09"), row(3, "2026-12-10")], max_calls=None)
+    assert out["missing"] == [3, 2, 1] and [c[1][0] for c in garmin["calls"]] == [3]

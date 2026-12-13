@@ -204,7 +204,8 @@ def test_applied_compares_the_newest_ride_of_each_source_with_the_pushed_floors(
                 "activityType": {"typeKey": kind}, "averageHR": 140.0, "avgPower": 200.0, **kw}
     rows = [ride(1, "2026-12-10 11:00:00"), ride(2, "2026-12-11 08:00:00"), ride(3, "2026-12-12 08:00:00"),
             ride(4, "2026-12-12 18:00:00", maker="ZWIFT", device=9, kind="virtual_ride"),
-            ride(5, "2026-12-13 08:00:00", device=8, averageHR=None)]
+            ride(5, "2026-12-13 08:00:00", device=8, averageHR=None),
+            ride(6, "2026-12-13 09:00:00", kind="trail_running")]                # a newer run on the same device: not a ride
     since = cz.rides_since_push(data, rows)
     assert [r["activityId"] for r in since["hr"]] == [4, 3] and "power" not in since   # before the push, older, no HR: out
     out = cz.applied(data, since, {("hr", 4): zone_rows([96, 115, 134, 153, 172]), ("hr", 3): zone_rows(HR_FLOORS.values())})
@@ -220,4 +221,21 @@ def test_applied_compares_the_newest_ride_of_each_source_with_the_pushed_floors(
     (_home / "zones-cycling.json").write_text(json.dumps({**cz.EMPTY, "pushed": {"hr": {"at": 5}}}))
     with pytest.raises(PaceError):
         cz.load()
+
+
+def test_lt2_field_test_is_a_cp_test_or_a_recent_effort_set_not_a_time_trial_hr() -> None:
+    data = cz.load()
+    r = cz.add_record(data, rec(method="lt1 C3, lt2 C1", lt1={"hr": None, "power_w": 180}, lt2={"hr": None, "power_w": 257}),
+                      today=TODAY)
+    cz.accept(data, r["id"])
+    cz.add_record(data, rec(day="2026-12-05", source="field_test", method="tt", lt2={"hr": 160, "power_w": None}), today=TODAY)
+    assert cz.field_tests(data, "lt2", TODAY) == [] and cz.due(data, today=TODAY, rides_since=[])["field_test"]["lt2"] is True
+    for d, p in ((180, 330.0), (420, 290.0)):
+        cz.add_effort(data, {"activity": 9, "date": "2026-12-01", "duration_s": d, "power_w": p})
+    assert cz.field_tests(data, "lt2", TODAY) == []                       # two efforts cannot carry the fit
+    cz.add_effort(data, {"activity": 8, "date": "2026-11-20", "duration_s": 720, "power_w": 275.0})
+    assert cz.field_tests(data, "lt2", TODAY) == [{"date": "2026-12-01"}]
+    assert cz.due(data, today=TODAY, rides_since=[])["field_test"]["lt2"] is False
+    assert cz.field_tests(data, "lt2", date(2027, 1, 20)) == []            # the oldest effort is past 8 weeks
+    assert cz.field_tests(data, "lt1", TODAY) == []
 

@@ -300,30 +300,34 @@ def critical_power(rides: list[dict], *, efforts: list[dict] | None = None) -> d
     windows = [best[T] for T in EFFORT_S if T in best]
     base: dict[str, Any] = {"cp_w": None, "w_prime_j": None, "power_w": None, "windows": windows,
                             "declared": declared, "rides": report}
-    full = _declared_ok(declared)
-    if full:
-        points = declared
-    else:
-        missing = [T for T in EFFORT_S if T not in best]
-        if missing:
-            return {"status": "insufficient_data", "reasons": [f"no {T} s window" for T in missing], **base}
-        points = windows + declared
-    cp, w_prime = fit_cp(points)
-    longest = min(p["power_w"] for p in points if p["duration_s"] == max(q["duration_s"] for q in points))
-    reasons = []
-    if not W_PRIME_RANGE_J[0] <= w_prime <= W_PRIME_RANGE_J[1]:
-        reasons.append(f"W' {w_prime:.0f} J outside {W_PRIME_RANGE_J[0]}..{W_PRIME_RANGE_J[1]} J")
-    if cp >= longest:
-        reasons.append("CP not below the power of the longest effort")
-    if reasons:
-        return {"status": "insufficient_data", "reasons": reasons, **base,
-                "rejected_fit": {"cp_w": round(cp, 1), "w_prime_j": R(w_prime)}}
-    flags = [MIXED_FLAG] if len({p.get("env") for p in points if p.get("env")}) > 1 else []
-    exceeded = [w for w in windows if w["power_w"] > cp + w_prime / w["duration_s"]] if full else []
-    return {"status": "ok", **base, "cp_w": round(cp, 1), "w_prime_j": R(w_prime), "power_w": R(cp),
-            "points": len(points), "lower_bound": not full, "w_prime_rough": True,
-            "confidence": "medium" if full else "low", "flags": flags, "exceeded": exceeded,
-            "reasons": [] if full else ["efforts are not declared maximal: CP is a lower bound"]}
+    missing = [T for T in EFFORT_S if T not in best]
+    # A full set of declared efforts carries the fit alone; when that fit fails the gates (or there is no such
+    # set), the windows plus the declared efforts are fitted instead, so a bad test never blocks the estimate.
+    attempts = ([(declared, True)] if _declared_ok(declared) else []) + ([] if missing else [(windows + declared, False)])
+    if not attempts:
+        return {"status": "insufficient_data", "reasons": [f"no {T} s window" for T in missing], **base}
+    failed: dict[str, Any] | None = None
+    for points, full in attempts:
+        cp, w_prime = fit_cp(points)
+        longest = min(p["power_w"] for p in points if p["duration_s"] == max(q["duration_s"] for q in points))
+        reasons = []
+        if not W_PRIME_RANGE_J[0] <= w_prime <= W_PRIME_RANGE_J[1]:
+            reasons.append(f"W' {w_prime:.0f} J outside {W_PRIME_RANGE_J[0]}..{W_PRIME_RANGE_J[1]} J")
+        if cp >= longest:
+            reasons.append("CP not below the power of the longest effort")
+        if reasons:
+            failed = failed or {"reasons": reasons, "rejected_fit": {"cp_w": round(cp, 1), "w_prime_j": R(w_prime)}}
+            continue
+        flags = [MIXED_FLAG] if len({p.get("env") for p in points if p.get("env")}) > 1 else []
+        exceeded = [w for w in windows if w["power_w"] > cp + w_prime / w["duration_s"]] if full else []
+        notes = [] if full else ["efforts are not declared maximal: CP is a lower bound"]
+        if failed is not None:
+            notes.append("the declared efforts alone gave no valid fit (" + "; ".join(failed["reasons"]) + "): ride windows were used")
+        return {"status": "ok", **base, "cp_w": round(cp, 1), "w_prime_j": R(w_prime), "power_w": R(cp),
+                "points": len(points), "lower_bound": not full, "w_prime_rough": True,
+                "confidence": "medium" if full else "low", "flags": flags, "exceeded": exceeded, "reasons": notes}
+    assert failed is not None
+    return {"status": "insufficient_data", **base, **failed}
 
 
 # --- C2 (section 4) ---
@@ -381,6 +385,13 @@ def hr_power(rides: list[dict], *, include_wrist: bool = False) -> dict:
     offset = round(sum(indoor) / len(indoor), 1) if indoor and len(indoor) < n else None
     return {"status": "ok", "a": a, "b": b, "see": see, "p_min": min(s["p"] for s in segs),
             "p_max": max(s["p"] for s in segs), "indoor_offset_bpm": offset, "reasons": [], **extra}
+
+
+def hr_at_cp(c2: dict | None, cp_w: float) -> int | None:
+    """HR on the C2 line at CP, read only when the line's segments reach C2_REACH x CP (sections 4 and 6)."""
+    if not c2 or not isinstance(c2.get("p_max"), (int, float)) or c2["p_max"] < C2_REACH * cp_w:
+        return None
+    return hr_at(c2, cp_w)
 
 
 def hr_at(c2: dict | None, power: float) -> int | None:
@@ -646,8 +657,10 @@ def drift_test(table: list[dict], *, laps: list[dict]) -> dict:
     "at LT1" gives lt1 {hr, power_w}; otherwise `retest_power_w` is the first-half power 10 W higher or lower.
     Saveable when at LT1 with even power (60 s power CV at most 5 %).
     """
-    from pace.thresholds import _steady_window      # the F1 window rule: the user's lap, else the protocol times
+    from pace.thresholds import F1_STEADY_S, F1_WARMUP_S, _steady_window   # the F1 window rule: the user's lap, else the protocol times
     start, end = _steady_window(table, laps)
+    if end - start < CF1_MIN_S:     # bike auto-laps (5 km, 10 min) pass the running auto-lap rule: they are no test lap
+        start, end = F1_WARMUP_S, min(F1_WARMUP_S + F1_STEADY_S, max((r["t"] for r in table), default=0))
     whole = _span(table, start, end)
     base: dict[str, Any] = {"bounds": [start, end], "duration_s": end - start,
                             "temperature": round(whole["temp"], 1) if whole["temp"] is not None else "unknown"}

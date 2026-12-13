@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from pace import config, store, zones
+from pace.cycling import DECLARED_S, _declared_ok
 from pace.envelope import PaceError
+from pace.sports import family
 from pace.zones import CONFIDENCES, SOURCES, THRESHOLDS, R, accept, current, log_estimate, provenance, remove, update_hr_max
 
 POWER_RULE = "coggan-7z-v1"
@@ -22,6 +24,8 @@ POWER_FLOOR_KEYS = tuple(f"zone{i}Floor" for i in range(1, 8))
 COGGAN = (0.0, 0.55, 0.75, 0.90, 1.05, 1.20, 1.50)   # floors as fractions of FTP (methods doc 11); FTP is set to CP
 EFFORT_KEYS = ("activity", "date", "duration_s", "power_w")
 HR_SPORT, FALLBACK_SPORT = "CYCLING", "DEFAULT"   # Garmin's HR-zone entry rides use, and the one used without it
+FIELD_METHODS = {"lt1": ("CF1",), "lt2": ("CF2",)}     # methods doc 13
+EFFORT_SET_DAYS = 56                    # a set of stored efforts counts as an LT2 field test for 8 weeks
 STAMP_FORMAT = "%Y-%m-%d %H:%M:%S"      # as Garmin's `startTimeGMT`, so the two compare as text
 APPLIED_SOURCES = 3                     # rides read per kind for the applied check (bounds the calls)
 BEST_KEYS = {"p_420": "maxAvgPower_300", "p_720": "maxAvgPower_600"}   # methods doc 13: a ride that beats a best
@@ -229,11 +233,25 @@ def _estimate_reasons(data: dict[str, Any], today: date, rides_since: list[dict[
     return reasons
 
 
+def field_tests(data: dict[str, Any], t: str, today: date) -> list[dict[str, Any]]:
+    """What counts as a field test (methods doc 13): CF1 records for LT1; for LT2, CF2 records and one entry for a
+    set of stored efforts of the last 8 weeks that can carry the CP fit (3 or more, methods doc 3), dated by its
+    newest effort. A time-trial HR record (`tt`) holds no threshold power and is no LT2 field test."""
+    tests = [r for r in data["records"]
+             if r.get("source") == "field_test" and r.get("method") in FIELD_METHODS[t] and zones._has(r, t)]
+    if t == "lt2":
+        recent = [e for e in data["efforts"] if DECLARED_S[0] <= e["duration_s"] <= DECLARED_S[1]
+                  and (day := zones._day(e["date"])) is not None and 0 <= (today - day).days <= EFFORT_SET_DAYS]
+        if _declared_ok(recent):
+            tests.append({"date": max(str(e["date"]) for e in recent)})
+    return tests
+
+
 def due(data: dict[str, Any], *, today: date, rides_since: list[dict[str, Any]]) -> dict[str, Any]:
     """Which re-estimate or retest is due. `rides_since`: list rows of the rides after the last estimate plus the
     last ride before it. A current LT1 from the C3 proxy is an estimate, so its field test is due at once."""
     est = _estimate_reasons(data, today, rides_since)
-    fields = {t: zones._field_test_reasons(data, t, today) for t in THRESHOLDS}
+    fields = {t: zones._field_test_reasons(data, t, today, field_tests(data, t, today)) for t in THRESHOLDS}
     return {"estimate": bool(est), "field_test": {t: bool(fields[t]) for t in THRESHOLDS},
             "reasons": est + fields["lt1"] + fields["lt2"]}
 
@@ -347,7 +365,8 @@ def rides_since_push(data: dict[str, Any], rows: list[dict[str, Any]]) -> dict[s
         newest: dict[tuple[str, Any], dict[str, Any]] = {}
         for r in rows:
             start = str(r.get("startTimeGMT") or "")
-            if r.get(need) is None or start <= stamp["at"]:
+            t = r.get("activityType")
+            if family(t.get("typeKey") if isinstance(t, dict) else t) != "cycling" or r.get(need) is None or start <= stamp["at"]:
                 continue
             if start > str(newest.get(_source(r), {}).get("startTimeGMT") or ""):
                 newest[_source(r)] = r

@@ -89,12 +89,13 @@ Declared efforts: a stored effort (section 8, a CP-test effort or a race effort)
 A stored effort of 120-900 s joins the fit as its own point, and its ride gives no windows (as in the running doc, section 3).
 Lower bound: the fit is flagged `lower_bound` unless at least 3 points of 120-900 s, the shortest at most 300 s and the longest at least 600 s, are declared efforts (section 2: files without deliberate maximal efforts underestimate).
 With such a set the fit uses the declared efforts alone (training windows below the model would pull it down), and a training window above the fitted curve is reported as `exceeded`: the rider beat the model and a new test is due.
+If that fit fails the gates below, the three windows plus the declared efforts are fitted instead (a `lower_bound`, with a note), so a poor test never blocks the estimate.
 Otherwise the fit uses the three windows plus any declared efforts.
 Validity gates (pace heuristic):
 - reject the fit if W' is outside 3,000..50,000 J or CP is not below the power of the longest point;
 - confidence medium only when the fit is not a `lower_bound`; otherwise low;
 - never high: a field CP has a standard error of about 5 %.
-W' is reported in kJ with one decimal and flagged `rough` always.
+W' is reported in joules (`w_prime_j`) and flagged `rough` always.
 Evidence grade: moderate for CP from files that hold maximal efforts; weak for a `lower_bound` fit.
 Worked example (unit test): P_180 = 330, P_420 = 290, P_720 = 275 W -> W = 59,400, 121,800, 198,000 J; slope 256.56 -> LT2 power 257 W; W' = 13,515 J -> 13.5 kJ; CP < 275 and W' in range -> accepted, `lower_bound`, confidence low.
 
@@ -175,6 +176,7 @@ Protocol (the F1 protocol of the running doc, section 8, on the bike):
 - hold power constant, not HR; use a fan indoors; avoid heat, a fasted state and the day after a hard session.
 ```
 steady part = lap to lap (or 900 s .. 900 s + duration without laps)
+              a longest lap under 2400 s is no test lap (bike auto-laps of 5 km or 10 min): the 900 s rule is used
 reject if: steady duration < 2400 s; paused time > 60 s in total; zero-power samples > 5%
 halves H1, H2 of equal time; drift % = ((P_1 / HR_1) / (P_2 / HR_2) - 1) * 100
 verdict:   drift < 3.5       -> "below LT1": retest 10 W higher
@@ -194,11 +196,13 @@ each effort: the lap within 15% of 180, 420 or 720 s with the highest mean power
              length does not count); a lap with a pause inside it is not an effort
 fit as in section 3 on the efforts of the test (>= 3, shortest <= 300 s, longest >= 600 s)
 LT2 power = R(CP); W' flagged rough (30 min between efforts is valid for CP, not for W', section 2)
-LT2 HR = C2's hr(CP) when a C2 line is stored with the current records or found by the last estimate; else null
+LT2 HR = C2's hr(CP) when a C2 line is stored with the current records or found by the last estimate
+         and its segments reach 0.90 x CP (section 6); else null
 confidence medium; not a lower bound
 ```
 Each effort is also stored (date, duration, mean power, ride id) so later estimates use it (section 3).
 A test with fewer than three valid efforts stores those it has and gives no record.
+A test with three valid efforts whose fit is rejected stores none of them: a full set carries later estimates (section 3).
 
 CR, race or time-trial effort (`--test race`): one all-out effort chosen by lap or by `--from/--to` seconds.
 ```
@@ -260,7 +264,7 @@ When the cap ends the work early the estimate is `partial`, as in the running do
 
 As the running doc, 14.6, with these changes:
 - "a race or a run with `aerobicTrainingEffect` >= 4.0" becomes "a race, or a ride whose list row beats the stored best efforts": a `maxAvgPower_300` above the current P_420 or a `maxAvgPower_600` above the current P_720 (the bounds of section 3, read from list rows at no extra call);
-- an LT2 field test is CF2 or a set of at least 3 stored efforts within 8 weeks; an LT1 field test is CF1; a current LT1 record from C3 counts as an estimate with no field test;
+- an LT2 field test is CF2, or a set of stored efforts of the last 8 weeks that can carry the fit (at least 3, section 3), dated by its newest effort; a time-trial HR record (`tt`) is not one, since it holds no threshold power; an LT1 field test is CF1; a current LT1 record from C3 counts as an estimate with no field test;
 - "differ by >= 3 % in pace" becomes "by >= 3 % in power" (above the power meter's own 1-3 % noise).
 
 ## 14. Source log

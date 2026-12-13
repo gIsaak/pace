@@ -401,3 +401,29 @@ def test_work_kj_is_average_power_times_timer_time() -> None:
     assert cy.work_kj(row) == pytest.approx(1191.7, abs=0.1)
     assert cy.work_kj({**row, "avgPower": None}) is None and cy.work_kj({**row, "duration": None}) is None
     assert cy.work_kj({**row, "activityType": "running"}) is None          # running power is another measure
+
+
+# --- review fixes ---
+
+def test_hr_at_cp_needs_the_line_to_reach_cp() -> None:
+    line = {"a": 80.0, "b": 0.30, "p_min": 120.0, "p_max": 180.0}
+    assert cy.hr_at_cp(line, 300) is None and cy.hr_at(line, 300) == 170      # the plain read would extrapolate
+    assert cy.hr_at_cp({**line, "p_max": 270.0}, 300) == 170
+    assert cy.hr_at_cp(None, 300) is None and cy.hr_at_cp({"a": 80.0, "b": 0.3, "p_min": 120.0}, 300) is None
+
+
+def test_declared_efforts_that_give_no_fit_fall_back_to_the_ride_windows() -> None:
+    flat = [{"activity": 9, "date": "2026-12-01", "duration_s": d, "power_w": p}
+            for d, p in ((180, 280.0), (420, 275.0), (720, 270.0))]           # W' about 2,800 J: below the gate
+    out = cy.critical_power([effort_ride(1, 330, 290, 275)], efforts=flat)
+    assert out["status"] == "ok" and out["lower_bound"] is True and out["confidence"] == "low"
+    assert any("declared efforts alone gave no valid fit" in n for n in out["reasons"])
+    alone = cy.critical_power([ride(1, table((400, 250)))], efforts=flat)     # no full set of windows to fall back on
+    assert alone["status"] == "insufficient_data" and "W'" in alone["reasons"][0] and alone["rejected_fit"]
+
+
+def test_drift_test_ignores_bike_auto_laps() -> None:
+    half = 900 + 1800
+    tbl = table((900, 120), (3600, 190), (600, 100), hr=lambda t: 134 if t < half else 140)
+    out = cy.drift_test(tbl, laps=laps_at(*[600] * 8, 300))                   # 10-minute auto-laps: none is the test lap
+    assert out["status"] == "ok" and out["bounds"] == [900, 4500] and out["verdict"] == "at LT1"

@@ -444,12 +444,14 @@ def _differs(t: str, est: dict[str, Any], cur: dict[str, Any]) -> bool:
     return False
 
 
-def _field_test_reasons(data: dict[str, Any], t: str, today: date) -> list[str]:
+def _field_test_reasons(data: dict[str, Any], t: str, today: date,
+                        tests: list[dict[str, Any]] | None = None) -> list[str]:
     """Rules tied to the current record (estimate without a field test, estimates drifting away) need one;
-    the age of the latest field test does not."""
+    the age of the latest field test does not. `tests` replaces the running rule for what counts as a field
+    test (the cycling store passes its own): entries with a `date`."""
     cur = _current_record(data, t)
     reasons = []
-    tests = _field_tests(data, t)
+    tests = _field_tests(data, t) if tests is None else tests
     if cur is not None and not tests and (cur.get("source") == "estimate" or cur.get("method") == RACE_CS):
         kind = "a history estimate" if cur.get("source") == "estimate" else f"a {RACE_CS} estimate"
         reasons.append(f"{t}: current record is {kind} and no field test exists")
