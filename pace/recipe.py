@@ -138,6 +138,7 @@ def parse_recipe(obj: Any, commands: dict[str, dict]) -> list[Dataset]:
 _LOAD_COLUMNS = (
     ["table", "week", "start", "sport"]
     + [f"{p}_{m}" for p in ("actual", "planned", "projected", "remaining", "missing") for m in ("km", "elev_m", "hours")]
+    + ["actual_kj"]
     + ["date", "projected"]
     + [f"rolling7_{m}" for m in ("km", "elev_m", "hours")]
     + ["title", "intensity", "duration_s", "distance_m", "status"]
@@ -163,7 +164,9 @@ DEFAULT_RECIPE: dict = {"version": RECIPE_VERSION, "datasets": [
     {"id": "activities", "command": "activity list", "argv": ["--limit", "15"],
      "columns": {"id": "activityId", "name": "activityName", "type": "activityType",
                  "start": "startTimeLocal", "duration_s": "duration", "distance_m": "distance",
-                 "avg_hr": "averageHR", "elev_gain_m": "elevationGain", "avg_speed_mps": "averageSpeed"}},
+                 "avg_hr": "averageHR", "elev_gain_m": "elevationGain", "avg_speed_mps": "averageSpeed",
+                 "avg_power_w": "avgPower", "norm_power_w": "normPower",
+                 "cadence_rpm": "averageBikingCadenceInRevPerMinute"}},
     {"id": "activity_effort", "command": "activity show", "argv": ["{id}"],
      "foreach": {"dataset": "activities", "limit": 15}, "columns": {"rpe": "rpe", "feel": "feel"}},
 ]}

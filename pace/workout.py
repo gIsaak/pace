@@ -189,9 +189,12 @@ def _steps(items: Any, path: str, order: list[int]) -> list[dict[str, Any]]:
     return out
 
 
-def _step_seconds(step: dict) -> float:
+RIDE_KMH = 30.0     # nominal speed for a ride distance step, which has no pace target to convert (set by the user)
+
+
+def _step_seconds(step: dict, sport: str | None = None) -> float:
     if "repeat" in step:
-        return step["repeat"] * sum(_step_seconds(s) for s in step.get("steps", []))
+        return step["repeat"] * sum(_step_seconds(s, sport) for s in step.get("steps", []))
     if "duration" in step:
         return parse_duration(step["duration"], "steps")
     if "distance" in step and isinstance(step.get("target"), dict) and "pace" in step["target"]:
@@ -199,11 +202,15 @@ def _step_seconds(step: dict) -> float:
         secs_per_km = [1000.0 / parse_pace(p, "steps") for p in parts]
         mid_secs_per_km = sum(secs_per_km) / len(secs_per_km)
         return parse_distance(step["distance"], "steps") / 1000.0 * mid_secs_per_km
+    if "distance" in step and sport == "cycling":
+        return parse_distance(step["distance"], "steps") / 1000.0 / RIDE_KMH * 3600.0
     return 0.0
 
 
-def estimate_duration_s(dsl_steps: list[dict]) -> int:
-    return int(round(sum(_step_seconds(s) for s in dsl_steps)))
+def estimate_duration_s(dsl_steps: list[dict], sport: str | None = None) -> int:
+    """Seconds of the timed steps and of distance steps with a pace target; a cycling distance step counts at
+    RIDE_KMH, and any other distance or open step counts as 0."""
+    return int(round(sum(_step_seconds(s, sport) for s in dsl_steps)))
 
 
 def build_workout(dsl: Any) -> dict[str, Any]:
@@ -219,7 +226,7 @@ def build_workout(dsl: Any) -> dict[str, Any]:
         "workoutName": name.strip(),
         "description": dsl.get("description") or None,
         "sportType": sport,
-        "estimatedDurationInSecs": estimate_duration_s(dsl["steps"]),
+        "estimatedDurationInSecs": estimate_duration_s(dsl["steps"], dsl.get("sport")),
         "workoutSegments": [{"segmentOrder": 1, "sportType": sport, "workoutSteps": steps}],
     }
 
@@ -234,8 +241,9 @@ DSL_REFERENCE: dict[str, Any] = {
                "pace": "min:sec per km, single or range, e.g. 4:15-4:25",
                "hr": "z1..z5 or bpm range 140-150", "power": "W range 200-220", "cadence": "range 170-180"},
     "optional": {"description": "workout description", "note": "per-step description (executable steps only)"},
-    "verified": "running with pace/hr-zone targets round-tripped live; other sports and "
-                "power/cadence/bpm-range targets are untested",
+    "verified": "round-tripped live (push, read back, delete): running with pace and hr-zone targets; cycling with "
+                "power, cadence and hr bpm-range targets and a distance step. Scheduling a ride workout, running it "
+                "on a device and other sports are untested",
     "example": {
         "name": "Tempo 3x10", "sport": "running",
         "steps": [

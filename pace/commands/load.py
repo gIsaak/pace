@@ -9,12 +9,13 @@ import typer
 from pace import load as load_mod
 from pace import matching
 from pace import plan as plan_store
+from pace import ridebands
 from pace.cache import Cache, CacheTracker
 from pace.envelope import PaceError, Result, run
 from pace.factory import NO_CACHE_OPT
 from pace.store import save_json
 
-SPORTS = ("running", "all")
+SPORTS = ("running", "cycling", "all")
 _M = (("km", "km"), ("elev_m", "elev_m"), ("hours", "hours"))
 
 
@@ -35,7 +36,8 @@ def _week_rows(data: dict, today: date) -> list[dict]:
             rem = proj
         planned = w["planned"]
         rows.append({"table": "week", "week": w["week"], "start": w["start"], "sport": data["sport"],
-                     **_flat("actual", act), **_flat("planned", planned), **_flat("projected", proj),
+                     **_flat("actual", act), "actual_kj": (act or {}).get("kj"),
+                     **_flat("planned", planned), **_flat("projected", proj),
                      **_flat("remaining", rem), **_flat("missing", planned["missing"] if planned else None)})
     return rows
 
@@ -77,24 +79,29 @@ def _dashboard_rows(acts: list[dict], sessions: list[dict], plan_data: dict, *, 
 def load(weeks: int = typer.Option(16, "--weeks", help="Whole weeks back, this week included (>= 1)."),
          weeks_ahead: int | None = typer.Option(None, "--weeks-ahead",
                                                 help="Weeks after this one; default: through the plan's last session."),
-         sport_opt: str | None = typer.Option(None, "--sport", help="running (default) or all."),
-         export: Path | None = typer.Option(None, "--export", help="Write dashboard rows (both sports) to this JSON file."),
-         rows_opt: bool = typer.Option(False, "--rows", help="Return the dashboard rows (both sports) as data."),
+         sport_opt: str | None = typer.Option(None, "--sport", help="running (default), cycling or all."),
+         export: Path | None = typer.Option(None, "--export", help="Write dashboard rows (every sport) to this JSON file."),
+         rows_opt: bool = typer.Option(False, "--rows", help="Return the dashboard rows (every sport) as data."),
+         max_calls: int | None = typer.Option(None, "--max-calls", help="cycling: Garmin calls for the three-zone power "
+                                              f"time, one per ride not yet cached (default {ridebands.DEFAULT_MAX_CALLS}; 0 reads the cache only)."),
          no_cache: bool = NO_CACHE_OPT) -> None:
-    """Weekly and daily load: km, elevation and hours; actual, planned, projected and a rolling 7-day sum."""
+    """Weekly and daily load: km, elevation and hours (cycling: also kJ and three-zone power time); actual, planned, projected and a rolling 7-day sum."""
     sport = sport_opt or "running"
 
     async def work() -> Result:
         if rows_opt and export is not None:
             raise PaceError("bad_args", "--rows cannot be combined with --export")
         if (export is not None or rows_opt) and sport_opt is not None:
-            raise PaceError("bad_args", "--sport cannot be combined with --export or --rows (both sports are used)")
+            raise PaceError("bad_args", "--sport cannot be combined with --export or --rows (every sport is used)")
         if sport not in SPORTS:
             raise PaceError("bad_args", f"--sport must be one of {', '.join(SPORTS)}")
         if weeks < 1:
             raise PaceError("bad_args", "--weeks must be >= 1")
         if weeks_ahead is not None and weeks_ahead < 0:
             raise PaceError("bad_args", "--weeks-ahead must be >= 0")
+        bands_wanted = sport == "cycling" and export is None and not rows_opt
+        if max_calls is not None and (not bands_wanted or max_calls < 0):
+            raise PaceError("bad_args", "--max-calls needs --sport cycling and a value >= 0")
         today = date.today()
         plan_data = plan_store.load()
         start, end = load_mod.default_range(plan_data, today=today, weeks=weeks, weeks_ahead=weeks_ahead)
@@ -103,6 +110,12 @@ def load(weeks: int = typer.Option(16, "--weeks", help="Whole weeks back, this w
         try:
             acts, sessions = await load_mod.fetch_inputs(start, end, today=today, cache=cache, tracker=tracker,
                                                          refresh=no_cache)
+            bands = None
+            if bands_wanted:
+                in_range = [a for a in acts if start.isoformat() <= str(a.get("startTimeLocal"))[:10] <= end.isoformat()]
+                bands = await ridebands.ride_bands(
+                    in_range, today=today, cache=cache, tracker=tracker, refresh=no_cache,
+                    max_calls=ridebands.DEFAULT_MAX_CALLS if max_calls is None else max_calls)
         finally:
             cache.close()
         if rows_opt:
@@ -114,7 +127,8 @@ def load(weeks: int = typer.Option(16, "--weeks", help="Whole weeks back, this w
                     {"label": "Command", "value": "pace load --export"}]
             save_json(export, {"rows": rows, "meta": meta})
             return Result({"path": str(export), "rows": len(rows)}, tracker.report())
-        data = load_mod.aggregate(acts, sessions, start=start, end=end, today=today, sport=sport)
+        data = load_mod.aggregate(acts, sessions, start=start, end=end, today=today, sport=sport, bands=bands)
         return Result(data, tracker.report())
 
-    run("load", {"weeks": weeks, "weeks_ahead": weeks_ahead, "sport": None if export is not None or rows_opt else sport}, work)
+    run("load", {"weeks": weeks, "weeks_ahead": weeks_ahead, "sport": None if export is not None or rows_opt else sport,
+                 "max_calls": max_calls}, work)

@@ -6,6 +6,8 @@ Each dataset of the artifact (`datasets/<id>`) points at the same uploaded bundl
 A section loader is `({answer}) => answer.datasets["<id>"].rows` (brackets, since an id may contain `-`); throw an `Error` when the section is missing, which fails that source only.
 A loader may use nothing from outside itself, since readers see its code.
 Dataset `load` keeps its calcs `weeks`, `days`, `thisweek` and `nextsession` and the page filters `metric` (`km`, `elev_m`, `hours`) and `sport` (`running`, `all`).
+The `load` rows also come for sport `cycling`, and week rows carry `actual_kj` (ride work, null for running); the `activities` section carries `avg_power_w`, `norm_power_w` and `cadence_rpm`, null for an activity without them.
+A page made before these existed ignores them: offer `cycling` in the sport filter, kJ, or the power and cadence columns only as a Change a view request.
 The bundle file is the `path` in the `pace export` result; never build its path from `PACE_HOME`, which is usually unset.
 
 ## Create
@@ -78,7 +80,7 @@ A result with no `id` comes from a document without a valid id: tell the athlete
 ## Add a view
 
 On the user's request only, never unprompted:
-1. `pace export --init` writes the default recipe and returns its path, `dashboard/recipe.json` in the athlete's data directory (refused, with that path in the message, when the file exists); add a recipe line for the new data to that file (recipe format: https://github.com/MatteoDep/pace/blob/master/docs/CONTRACT.md#recipe).
+1. `pace export --init` writes the default recipe and returns its path, `dashboard/recipe.json` in the athlete's data directory (refused, with that path in the message, when the file exists); add a recipe line for the new data to that file (recipe format: https://github.com/gIsaak/pace/blob/master/docs/CONTRACT.md#recipe).
 2. `pace export --check`, then `pace export` with a 10-minute timeout; read the new section's `stale` and row count in the summary.
 3. Run Refresh steps 2 to 4 so the new bundle is uploaded and the existing datasets point at it.
 4. Add the dataset `datasets/<id>` (file source on the new `/_blob/<id>`, loader `({answer}) => answer.datasets["<id>"].rows`) and the page section as in Change a view.

@@ -38,7 +38,7 @@ def render(data: dict, out: Path, *, metric: str = "km", **_: Any) -> dict:
     key, unit = METRICS[metric], UNITS[metric]
     today = date.fromisoformat(data["today"])
     fig, ax = style.figure()
-    sport = "Running" if data["sport"] == "running" else "All sports"
+    sport = {"running": "Running", "cycling": "Cycling"}.get(data["sport"], "All sports")
     ax.set_title(f"{sport}: {LABELS[metric].lower()} per week ({unit})")
     start = date.fromisoformat(data["range"]["from"])
     end = date.fromisoformat(data["range"]["to"])

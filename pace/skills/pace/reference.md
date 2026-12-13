@@ -6,6 +6,7 @@ Keyed: `date` takes `--from/--to/--days` (`plan status` and `workout calendar` t
 `--every N` on a per-day date-keyed read samples one day every N days.
 `pace training race-predictions` takes `--from/--to/--days` for one call over a range (latest prediction without them).
 `pace load --rows` returns the dashboard rows as data.
+Every zones command takes `--sport running|cycling` (default: `sport` in `config.toml`, else running); the two sports keep separate records, and cycling thresholds are HR and power.
 Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (diary, plan, zones files); see `## Writes` in SKILL.md.
 
 ## Command map
@@ -16,7 +17,9 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | activity | `pace activity last` | none | What was my most recent activity? |
 | activity | `pace activity show` | id | How did this activity go (summary, RPE and feel when set)? |
 | activity | `pace activity splits` | id | What were the laps or splits? |
-| activity | `pace activity details` | id | How did HR, pace, elevation and cadence evolve through the activity? |
+| activity | `pace activity hr-zones` | id | How long was I in each of Garmin's five HR zones, and which floors did it apply? |
+| activity | `pace activity power-zones` | id | How long was I in each of Garmin's seven power zones, and which floors did it apply? |
+| activity | `pace activity details` | id | How did HR, pace, elevation, cadence and power evolve through the activity? |
 | activity | `pace activity weather` | id | What was the weather during it? |
 | activity | `pace activity gear` | id | Which gear was linked to it? |
 | activity | `pace activity effort` | id | (G) Set RPE (1-10) and/or feel on one activity. |
@@ -27,7 +30,7 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | cache | `pace cache stats` | none | How big is the local cache? |
 | cache | `pace cache path` | none | Where is the cache database? |
 | cache | `pace cache clear` | none | Drop every cached response. |
-| chart | `pace chart` | none | Render a PNG: volume, plan, recovery, sleep, weight, intensity, or activity ID. |
+| chart | `pace chart` | none | Render a PNG: volume, plan, recovery, sleep, weight, intensity, power (best power by duration with the critical-power model), or activity ID. |
 | config | `pace config show` | none | What is the effective configuration? |
 | config | `pace config path` | none | Where is the config file? |
 | device | `pace device list` | none | Which devices are registered? |
@@ -52,7 +55,7 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | goal | `pace goal list` | none | Which Garmin goals are active? |
 | goal | `pace goal personal-records` | none | What are my personal records? |
 | init | `pace init` | none | (L) Create or refresh an athlete folder; with no DIR it refreshes the skills, offered when `pace auth status` says `skills_current` false. Tell the user its `notes`. `--adopt` (move the default data in, or finish a move that stopped) is the user's own step. |
-| load | `pace load` | week | How much did I train per week and day (km, D+, hours), actual vs planned, with the rolling 7-day sum? |
+| load | `pace load` | week | How much did I train per week and day (km, D+, hours), actual vs planned, with the rolling 7-day sum? `--sport cycling` adds kJ and, per week, `power_bands_s` (seconds below LT1, LT1 to CP, at or above CP), at one Garmin call per ride not yet cached (`--max-calls`, default 20). |
 | log | `pace log weight list` | date | When did I last weigh in, and what were the values? |
 | log | `pace log weight add` | none | (G) Record a weigh-in. |
 | log | `pace log weight delete` | id+date | (G) Delete a weigh-in. |
@@ -61,7 +64,7 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | log | `pace log bp delete` | id+date | (G) Delete a blood pressure reading. |
 | log | `pace log hydration` | none | (G) Add water intake for a day. |
 | plan | `pace plan show` | none | What is the plan (meta, blocks, sessions in a range)? |
-| plan | `pace plan status` | date | Planned vs done: matched sessions with actuals, zone time, RPE and feel, unplanned activities, totals. |
+| plan | `pace plan status` | date | Planned vs done: matched sessions with actuals, zone time, RPE and feel, unplanned activities, totals. A ride with power also has `power_bands_s` (seconds below LT1, LT1 to CP, at or above CP), one Garmin call per ride; `--no-bands` skips it. |
 | plan | `pace plan new` | none | (L) Start a new plan; the old one is archived. |
 | plan | `pace plan meta` | none | (L) Set the plan's name, goal or event date. |
 | plan | `pace plan block add` | none | (L) Add a block (phase, start, end, focus). |
@@ -81,6 +84,7 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | training | `pace training hill-score` | date | Hill score. |
 | training | `pace training fitness-age` | date | Fitness age. |
 | training | `pace training race-predictions` | date | Predicted 5k, 10k, half and marathon times. |
+| training | `pace training cycling-ftp` | none | Which cycling FTP does Garmin hold, from when and from which source? |
 | wellness | `pace wellness sleep-range` | date | How did I sleep over these nights (stages, resting HR)? One call per 28 days. |
 | wellness | `pace wellness sleep` | date | Sleep of one night in detail (stages, overnight HR, respiration). |
 | wellness | `pace wellness summary` | date | Daily steps, calories, distance, floors, resting HR. |
@@ -97,13 +101,13 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | workout | `pace workout schedule` | id+date | (G) Put a saved workout on a calendar day. |
 | workout | `pace workout delete` | id | (G) Delete a saved workout. |
 | zones | `pace zones show` | none | What are the current LT1 and LT2, the zones, `in_sync` with the watch, and is anything `due`? |
-| zones | `pace zones estimate` | none | (L) What do my recent runs say about LT1 and LT2? `--save` stores the record. |
-| zones | `pace zones analyze` | id | (L) What did this field test (drift, time_trial, ramp) or race effort (race, `--laps A-B`) show? `--save` stores the record. |
+| zones | `pace zones estimate` | none | (L) What do my recent runs (or, with `--sport cycling`, rides with power) say about LT1 and LT2? `--save` stores the record. |
+| zones | `pace zones analyze` | id | (L) What did this field test (drift, time_trial, ramp; cycling: drift, cp) or race effort (race, `--laps A-B`) show? `--save` stores the record. |
 | zones | `pace zones test-workout` | none | Which workout DSL runs this field test? |
 | zones | `pace zones add` | none | (L) Record a threshold record (lab values as reported). |
 | zones | `pace zones accept` | none | (L) Make a record current (all thresholds, or `--only lt1` or `lt2`). |
 | zones | `pace zones remove` | none | (L) Delete a record. |
-| zones | `pace zones push` | none | (G) Write the current zones (five floors; max HR only when higher than the watch's) to the watch's DEFAULT and RUNNING HR zones; `--dry-run` reads the watch zones live and shows `before`, `after` and the body. |
+| zones | `pace zones push` | none | (G) Write the current zones (five floors; max HR only when higher than the watch's) to the watch's DEFAULT and RUNNING HR zones; `--dry-run` reads the watch zones live and shows `before`, `after` and the body. With `--sport cycling`: the HR floors into Garmin's CYCLING HR entry (added when absent) and CP as FTP with the seven power floors; `--only hr` or `--only power` pushes one set. |
 
 ## Workout DSL
 
@@ -122,7 +126,8 @@ Step types: warmup, cooldown, interval, recovery, rest.
 Each step ends on exactly one of `duration` (45s, 10m, 1h30m), `distance` (400m, 5.5km) or `open: true`.
 Targets (optional, one of): `pace` (min:sec per km, single or range), `hr` (`z1`..`z5` or a bpm range such as `140-150`), `power`, `cadence`.
 Use bpm ranges instead of `z1`..`z5` when `pace zones show` reports `in_sync` not true and both LT1 and LT2 have a current record.
-Only running with pace and HR-zone targets is live-verified.
+Live-verified (pushed, read back, deleted): running with pace and HR-zone targets; cycling with power, cadence and HR bpm-range targets and a distance step.
+Scheduling a ride workout and running it on a device are not yet verified.
 
 ## Presentation tables
 

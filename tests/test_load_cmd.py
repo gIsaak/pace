@@ -74,7 +74,8 @@ def test_export_shape_and_remaining(api, tmp_path) -> None:
     assert datetime.fromisoformat(f["meta"][0]["value"]).utcoffset() is not None
     assert doc["args"]["sport"] is None
     weeks = [r for r in f["rows"] if r["table"] == "week"]
-    assert {r["sport"] for r in weeks} == {"running", "all"}
+    assert {r["sport"] for r in weeks} == {"running", "cycling", "all"}
+    assert all("actual_kj" in r for r in weeks)
     run = [r for r in weeks if r["sport"] == "running"]
     assert run[0]["remaining_km"] == 0 and run[0]["planned_km"] is None
     cur = next(r for r in run if r["start"] == mon.isoformat())
@@ -137,3 +138,41 @@ def test_rows_returns_the_export_rows(api, tmp_path) -> None:
 def test_rows_refuses_sport_and_export(api, extra) -> None:
     code, doc = _run("--rows", *extra)
     assert code == 2 and doc["error"]["code"] == "bad_args"
+
+
+def test_cycling_load_reads_three_zone_power_time_within_the_cap(monkeypatch) -> None:
+    from datetime import date, timedelta
+
+    from pace import cyclingzones as cz
+    today = date.today()
+    calls = []
+
+    def ride(rid, days_ago, power=200.0):
+        day = (today - timedelta(days=days_ago)).isoformat()
+        return {"activityId": rid, "startTimeLocal": f"{day} 07:00:00", "activityType": {"typeKey": "road_biking"},
+                "distance": 30000, "movingDuration": 3600, "duration": 3600, "elapsedDuration": 3600, "avgPower": power}
+
+    async def safe_call(method, *args, **kwargs):
+        calls.append((method, args[0]))
+        if method == "get_activities_by_date":
+            return True, [ride(1, 2), ride(2, 1), ride(3, 0, power=None)], None
+        rows = [{"metrics": [1_700_000_000_000 + t * 1000, 150 if t < 600 else 300]} for t in range(900)]
+        return True, {"metricDescriptors": [{"key": "directTimestamp", "metricsIndex": 0}, {"key": "directPower", "metricsIndex": 1}],
+                      "activityDetailMetrics": rows}, None
+
+    monkeypatch.setattr("pace.commands._helpers.safe_call", safe_call)
+    code, doc = _run("--sport", "cycling", "--weeks", "2")
+    assert code == 0 and doc["data"]["power_thresholds"] is None and len(calls) == 1       # no thresholds: nothing is read
+    assert sum(w["power_bands_missing"] for w in doc["data"]["weeks"]) == 2
+    with cz.transaction() as data:
+        cz.add_record(data, {"date": today.isoformat(), "source": "lab", "lt1": {"hr": None, "power_w": 178},
+                             "lt2": {"hr": None, "power_w": 254}}, today=today)
+    code, doc = _run("--sport", "cycling", "--weeks", "2", "--max-calls", "1")
+    data = doc["data"]
+    assert code == 0 and data["power_thresholds"] == {"lt1_w": 178, "cp_w": 254} and doc["args"]["max_calls"] == 1
+    assert [c for c in calls if c[0] == "get_activity_details"] == [("get_activity_details", 2)]      # newest first, capped
+    assert sum(w["actual"]["kj"] for w in data["weeks"]) == 1440
+    assert sum(w["power_bands_missing"] for w in data["weeks"]) == 1
+    got = [w["power_bands_s"] for w in data["weeks"] if w.get("power_bands_s")]
+    assert {k: sum(g[k] for g in got) for k in got[0]} == {"below_lt1": 600, "lt1_cp": 0, "above_cp": 300}
+    assert _run("--max-calls", "5")[0] == 2 and _run("--sport", "cycling", "--rows")[0] == 2

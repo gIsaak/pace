@@ -10,7 +10,7 @@ Pace runs on Linux, macOS or WSL only, not native Windows.
 It needs Python 3.14, which uv fetches for you.
 
 ```bash
-uv tool install --python 3.14 git+https://github.com/MatteoDep/pace
+uv tool install --python 3.14 git+https://github.com/gIsaak/pace
 pace init ~/training
 cd ~/training
 pace auth login
@@ -110,8 +110,12 @@ pace zones analyze <activity-id> --test drift
 pace zones analyze <activity-id> --test race --laps 3-3 --save
 pace zones add --source lab --lt1-hr 140 --lt2-hr 165 --lt2-pace 4:10
 pace zones accept <record-id> --only lt2
+pace zones estimate --sport cycling          # critical power, HR-power line, drift (rides with power)
+pace zones analyze <activity-id> --sport cycling --test cp --save
 pace zones push --dry-run
+pace zones push --sport cycling --dry-run     # HR floors into the CYCLING entry, CP as FTP with the power floors
 pace load --weeks 8 --weeks-ahead 4
+pace load --sport cycling --weeks 8          # hours, kJ and time below LT1, LT1 to CP, above CP
 pace export
 pace requests apply requests.json --dry-run
 pace chart volume --metric hours
@@ -121,6 +125,8 @@ pace chart sleep --past 14
 pace chart weight --past 60
 pace chart intensity --past 56 --ahead 14
 pace chart activity <activity-id>
+pace chart intensity --sport cycling
+pace chart power                             # best power by duration with the critical-power model
 pace wellness sleep-range --days 14
 pace workout calendar --ahead 14
 ```

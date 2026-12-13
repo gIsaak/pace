@@ -118,7 +118,7 @@ def transaction() -> Iterator[dict[str, Any]]:
 
 def _has(record: dict[str, Any] | None, t: str) -> bool:
     v = (record or {}).get(t)
-    return isinstance(v, dict) and (v.get("hr") is not None or v.get("pace_s_per_km") is not None)
+    return isinstance(v, dict) and any(v.get(k) is not None for k in ("hr", "pace_s_per_km", "power_w"))
 
 
 def _hr(record: dict[str, Any] | None, t: str) -> int | None:
@@ -127,6 +127,11 @@ def _hr(record: dict[str, Any] | None, t: str) -> int | None:
 
 def _pace(record: dict[str, Any] | None, t: str) -> float | None:
     return ((record or {}).get(t) or {}).get("pace_s_per_km")
+
+
+def _power(record: dict[str, Any] | None, t: str) -> float | None:
+    """Threshold power of a cycling record (pace/cyclingzones.py); None on a running record."""
+    return ((record or {}).get(t) or {}).get("power_w")
 
 
 def _check_hr(value: Any, what: str) -> int | None:
@@ -159,6 +164,9 @@ def _check_pair(lt1: dict[str, Any] | None, lt2: dict[str, Any] | None, max_hr: 
     p1, p2 = _pace(lt1, "lt1"), _pace(lt2, "lt2")
     if p1 is not None and p2 is not None and p1 <= p2:
         raise _bad(f"LT1 pace ({p1} s/km) must be slower than LT2 pace ({p2} s/km)")
+    w1, w2 = _power(lt1, "lt1"), _power(lt2, "lt2")
+    if w1 is not None and w2 is not None and w1 >= w2:
+        raise _bad(f"LT1 power ({w1} W) must be below LT2 power ({w2} W)")
 
 
 def _by_id(data: dict[str, Any], record_id: int) -> dict[str, Any]:
@@ -430,15 +438,20 @@ def _differs(t: str, est: dict[str, Any], cur: dict[str, Any]) -> bool:
         e_p, c_p = est.get("lt2_pace"), _pace(cur, "lt2")
         if e_p is not None and c_p and abs(e_p - c_p) / c_p >= PACE_DRIFT_FRAC:
             return True
+        e_w, c_w = est.get("lt2_power"), _power(cur, "lt2")
+        if e_w is not None and c_w and abs(e_w - c_w) / c_w >= PACE_DRIFT_FRAC:
+            return True
     return False
 
 
-def _field_test_reasons(data: dict[str, Any], t: str, today: date) -> list[str]:
+def _field_test_reasons(data: dict[str, Any], t: str, today: date,
+                        tests: list[dict[str, Any]] | None = None) -> list[str]:
     """Rules tied to the current record (estimate without a field test, estimates drifting away) need one;
-    the age of the latest field test does not."""
+    the age of the latest field test does not. `tests` replaces the running rule for what counts as a field
+    test (the cycling store passes its own): entries with a `date`."""
     cur = _current_record(data, t)
     reasons = []
-    tests = _field_tests(data, t)
+    tests = _field_tests(data, t) if tests is None else tests
     if cur is not None and not tests and (cur.get("source") == "estimate" or cur.get("method") == RACE_CS):
         kind = "a history estimate" if cur.get("source") == "estimate" else f"a {RACE_CS} estimate"
         reasons.append(f"{t}: current record is {kind} and no field test exists")

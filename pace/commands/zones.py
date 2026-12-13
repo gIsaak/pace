@@ -21,7 +21,7 @@ from typing import Any, Protocol
 import typer
 
 from pace import fit as fitmod
-from pace import hrv, thresholds, zones
+from pace import config, cycling, hrv, thresholds, zones
 from pace.cache import Cache, CacheTracker
 from pace.charts.sources import sleep_chunks, sleep_stats
 from pace.commands._helpers import cached_call
@@ -627,6 +627,25 @@ def _bad(msg: str, hint: str | None = None) -> PaceError:
     return PaceError("bad_args", msg, hint=hint)
 
 
+SPORTS = ("running", "cycling")
+SPORT_OPT = typer.Option(None, "--sport", help=f"One of {', '.join(SPORTS)}; default: `sport` in config.toml, else running. "
+                                               "Each sport has its own records and zones.")
+
+
+def resolve_sport(value: str | None) -> str:
+    """The sport a zones command works on: the flag, else the config key `sport`, else running."""
+    sport = value if value is not None else config.load_config().sport
+    if sport not in SPORTS:
+        where = "--sport" if value is not None else f"`sport` in {config.CONFIG_FILE}"
+        raise _bad(f"{where} must be one of {', '.join(SPORTS)}, got {sport!r}")
+    return sport
+
+
+def _cycling():
+    from pace.commands import zones_cycling   # imported late: it builds on this module
+    return zones_cycling
+
+
 def _current_view(data: dict) -> dict:
     cur = zones.current(data)
     return {t: zones.provenance(cur[t]) for t in zones.THRESHOLDS}
@@ -663,9 +682,11 @@ async def _garmin_zones(cache: Cache, tracker: CacheTracker, refresh: bool) -> l
 
 
 @app.command("show")
-def show(no_cache: bool = NO_CACHE_OPT) -> None:
+def show(sport: str | None = SPORT_OPT, no_cache: bool = NO_CACHE_OPT) -> None:
     """Current thresholds with provenance, derived zones, records, candidates, due, the watch zones and in_sync."""
     async def work() -> Result:
+        if resolve_sport(sport) == "cycling":
+            return await _cycling().show(no_cache)
         today = date.today()
         data = zones.load()
         last = zones.last_complete_estimate_day(data)
@@ -688,7 +709,7 @@ def show(no_cache: bool = NO_CACHE_OPT) -> None:
             out["due"], out["due_error"] = None, due_error
         return Result(out, tracker.report())
 
-    run_command("zones show", {"no_cache": no_cache}, work)
+    run_command("zones show", {"sport": sport, "no_cache": no_cache}, work)
 
 
 def _merge_estimate(fresh: dict, snap: dict, logged_before: int, result: dict, *, retry_h4: bool) -> None:
@@ -712,13 +733,18 @@ def estimate(weeks: int = typer.Option(DEFAULT_WEEKS, "--weeks", help="History w
              include_wrist: bool = typer.Option(False, "--include-wrist", help="Also use wrist HR runs (low confidence)."),
              retry_h4: bool = typer.Option(False, "--retry-h4", help="Clear the alpha1-unreliable mark and try again."),
              save: bool = typer.Option(False, "--save", help="Also store a full record (source estimate)."),
-             no_cache: bool = NO_CACHE_OPT) -> None:
-    """Estimate LT1 and LT2 from recent runs; logs a summary locally (and stores a record with --save)."""
+             sport: str | None = SPORT_OPT, no_cache: bool = NO_CACHE_OPT) -> None:
+    """Estimate LT1 and LT2 from recent runs (or rides with power); logs a summary locally (and stores a record with --save)."""
     async def work() -> Result:
         if weeks < 1:
             raise _bad("--weeks must be >= 1")
         if max_calls < 0:
             raise _bad("--max-calls must be >= 0")
+        if resolve_sport(sport) == "cycling":
+            if retry_h4:
+                raise _bad("--retry-h4 is for running: cycling estimates use no alpha1")
+            return await _cycling().estimate(weeks=weeks, max_calls=max_calls, include_wrist=include_wrist,
+                                             save=save, no_cache=no_cache)
         today = date.today()
         snap = zones.load()
         logged_before = len(snap["estimates"])
@@ -745,7 +771,7 @@ def estimate(weeks: int = typer.Option(DEFAULT_WEEKS, "--weeks", help="History w
                       tracker.report())
 
     run_command("zones estimate", {"weeks": weeks, "max_calls": max_calls, "include_wrist": include_wrist,
-                           "retry_h4": retry_h4, "save": save}, work)
+                           "retry_h4": retry_h4, "save": save, "sport": sport}, work)
 
 
 # --- analyze ---
@@ -874,15 +900,22 @@ async def _race_analysis(fetcher: GarminFetcher, data: dict, table: list[dict], 
 
 @app.command("analyze")
 def analyze(activity_id: int = typer.Argument(..., metavar="ACTIVITY_ID"),
-            test: str = typer.Option(..., "--test", help=f"One of {', '.join(ANALYZE_TESTS)}."),
+            test: str = typer.Option(..., "--test", help=f"Running: one of {', '.join(ANALYZE_TESTS)}. "
+                                     f"Cycling: one of {', '.join(cycling.ANALYZE_TESTS)}."),
             laps_opt: str | None = typer.Option(None, "--laps", help="race only: the effort laps A-B (1-based, "
                                                 "inclusive); default the whole activity."),
             treadmill: bool = typer.Option(False, "--treadmill", help="Treadmill run: HR only, device speed ignored."),
             save: bool = typer.Option(False, "--save", help="Also store a field-test record (when the test allows it)."),
-            no_cache: bool = NO_CACHE_OPT) -> None:
+            sport: str | None = SPORT_OPT, no_cache: bool = NO_CACHE_OPT) -> None:
     """Analyze a test run (drift F1, time_trial F2, ramp F3) or an all-out race effort (race, R); raises hr_max,
-    ramp records its alpha1 gate outcome, race --save stores a 120..1200 s effort as a critical-speed point."""
+    ramp records its alpha1 gate outcome, race --save stores a 120..1200 s effort as a critical-speed point.
+    Cycling: drift (CF1), cp (CF2, three lap efforts) or race (CR); --save also stores maximal efforts of
+    120..900 s as critical-power points."""
     async def work() -> Result:
+        if resolve_sport(sport) == "cycling":
+            if treadmill:
+                raise _bad("--treadmill is for running: a ride on a trainer needs no flag")
+            return await _cycling().analyze(activity_id, test=test, laps_opt=laps_opt, save=save, no_cache=no_cache)
         if test not in ANALYZE_TESTS:
             raise _bad(f"--test must be one of {', '.join(ANALYZE_TESTS)}, got {test!r}")
         if laps_opt is not None and test != "race":
@@ -951,22 +984,26 @@ def analyze(activity_id: int = typer.Argument(..., metavar="ACTIVITY_ID"),
         return Result(out, tracker.report())
 
     run_command("zones analyze", {"activity_id": activity_id, "test": test, "laps": laps_opt, "treadmill": treadmill,
-                                  "save": save}, work)
+                                  "save": save, "sport": sport}, work)
 
 
 # --- local commands ---
 
 @app.command("test-workout")
-def test_workout(kind: str = typer.Argument(..., metavar="KIND", help=f"One of {', '.join(TESTS)}.")) -> None:
+def test_workout(kind: str = typer.Argument(..., metavar="KIND", help=f"Running: one of {', '.join(TESTS)}. "
+                                            f"Cycling: one of {', '.join(cycling.TESTS)}."),
+                 sport: str | None = SPORT_OPT) -> None:
     """A workout DSL for a field test, targets from the current LT1 record or the newest estimate."""
     async def work() -> Result:
+        if resolve_sport(sport) == "cycling":
+            return await _cycling().test_workout(kind)
         data = zones.load()
         cur = zones.current(data)
         est = next((e["lt1_hr"] for e in reversed(data["estimates"]) if e.get("lt1_hr") is not None), None)
         return Result({"workout": thresholds.test_workout(kind, lt1_record=cur["lt1"], estimate_lt1_hr=est,
                                                          h2=zones.h2_of(cur["lt1"], cur["lt2"]))})
 
-    run_command("zones test-workout", {"kind": kind}, work)
+    run_command("zones test-workout", {"kind": kind, "sport": sport}, work)
 
 
 def _pace_s(text: str | None, flag: str) -> int | None:
@@ -986,16 +1023,32 @@ def add(source: str = typer.Option(..., "--source", help=f"One of {', '.join(zon
         lt1_pace: str | None = typer.Option(None, "--lt1-pace", help="m:ss per km."),
         lt2_hr: int | None = typer.Option(None, "--lt2-hr"),
         lt2_pace: str | None = typer.Option(None, "--lt2-pace", help="m:ss per km."),
+        lt1_power: float | None = typer.Option(None, "--lt1-power", help="Watts (cycling)."),
+        lt2_power: float | None = typer.Option(None, "--lt2-power", help="Watts (cycling)."),
+        w_prime: float | None = typer.Option(None, "--w-prime", help="W' in joules (cycling), when the test gave one."),
         max_hr: int | None = typer.Option(None, "--max-hr"),
         rest_hr: int | None = typer.Option(None, "--rest-hr"),
         method: str | None = typer.Option(None, "--method", help="For a lab: its criterion, e.g. VT1/VT2."),
         confidence: str | None = typer.Option(None, "--confidence", help=f"One of {', '.join(zones.CONFIDENCES)}."),
         activity: list[int] | None = typer.Option(None, "--activity", help="Garmin activity id; repeatable."),
-        notes: str | None = typer.Option(None, "--notes")) -> None:
+        notes: str | None = typer.Option(None, "--notes"), sport: str | None = SPORT_OPT) -> None:
     """Add a record; a lab record becomes current for each threshold it has unless that current one is newer."""
     async def work() -> Result:
         from pace.dates import parse_date
         today = date.today()
+        cycling = resolve_sport(sport) == "cycling"
+        wrong = ({"--lt1-pace": lt1_pace, "--lt2-pace": lt2_pace} if cycling
+                 else {"--lt1-power": lt1_power, "--lt2-power": lt2_power, "--w-prime": w_prime})
+        given = [flag for flag, v in wrong.items() if v is not None]
+        if given:
+            raise _bad(f"{', '.join(given)} {'is' if len(given) == 1 else 'are'} not for {'cycling' if cycling else 'running'} records",
+                       hint="Cycling thresholds are HR and power (--sport cycling); running ones are HR and pace.")
+        if cycling:
+            z = _cycling()
+            return await z.add({"date": parse_date(on).isoformat(), "source": source, "method": method,
+                                "lt1": z.threshold(lt1_hr, lt1_power), "lt2": z.threshold(lt2_hr, lt2_power),
+                                "cp_w": lt2_power, "w_prime_j": w_prime, "max_hr": max_hr, "rest_hr": rest_hr,
+                                "confidence": confidence, "activities": activity or [], "notes": notes})
         record = {"date": parse_date(on).isoformat(), "source": source, "method": method,
                   "lt1": _threshold(lt1_hr, lt1_pace, "--lt1-pace"), "lt2": _threshold(lt2_hr, lt2_pace, "--lt2-pace"),
                   "max_hr": max_hr, "rest_hr": rest_hr, "confidence": confidence, "activities": activity or [],
@@ -1006,31 +1059,38 @@ def add(source: str = typer.Option(..., "--source", help=f"One of {', '.join(zon
 
     run_command("zones add", {"source": source, "date": on, "lt1_hr": lt1_hr, "lt1_pace": lt1_pace, "lt2_hr": lt2_hr,
                       "lt2_pace": lt2_pace, "max_hr": max_hr, "rest_hr": rest_hr, "method": method,
-                      "confidence": confidence, "activity": activity, "notes": notes}, work)
+                      "confidence": confidence, "activity": activity, "notes": notes, "lt1_power": lt1_power,
+                      "lt2_power": lt2_power, "w_prime": w_prime, "sport": sport}, work)
 
 
 @app.command("accept")
 def accept(record_id: int = typer.Argument(..., metavar="ID"),
-           only: str | None = typer.Option(None, "--only", help="lt1 or lt2: make it current for that threshold only.")) -> None:
+           only: str | None = typer.Option(None, "--only", help="lt1 or lt2: make it current for that threshold only."),
+           sport: str | None = SPORT_OPT) -> None:
     """Make a record current for every threshold it has (or one); refused when LT1 HR would reach LT2 HR."""
     async def work() -> Result:
+        if resolve_sport(sport) == "cycling":
+            return await _cycling().accept(record_id, only)
         with zones.transaction() as data:
             zones.accept(data, record_id, only=only)
             return Result({"current": _current_view(data)})
 
-    run_command("zones accept", {"id": record_id, "only": only}, work)
+    run_command("zones accept", {"id": record_id, "only": only, "sport": sport}, work)
 
 
 @app.command("remove")
 def remove(record_id: int = typer.Argument(..., metavar="ID"),
-           force: bool = typer.Option(False, "--force", help="Remove a record that is current (it becomes none).")) -> None:
+           force: bool = typer.Option(False, "--force", help="Remove a record that is current (it becomes none)."),
+           sport: str | None = SPORT_OPT) -> None:
     """Delete a record; refused while it is current unless --force."""
     async def work() -> Result:
+        if resolve_sport(sport) == "cycling":
+            return await _cycling().remove(record_id, force)
         with zones.transaction() as data:
             removed = zones.remove(data, record_id, force=force)
             return Result({"removed": removed, "current": _current_view(data)})
 
-    run_command("zones remove", {"id": record_id, "force": force}, work)
+    run_command("zones remove", {"id": record_id, "force": force, "sport": sport}, work)
 
 
 # --- Garmin write ---
@@ -1040,9 +1100,15 @@ PUSH_DRY_RUN_OPT = typer.Option(False, "--dry-run", help="Show before, after and
 
 
 @app.command("push")
-def push(dry_run: bool = PUSH_DRY_RUN_OPT) -> None:
-    """Write the current zones (five floors; max HR only when higher than the watch's) to the watch's DEFAULT and RUNNING HR zones."""
+def push(sport: str | None = SPORT_OPT, dry_run: bool = PUSH_DRY_RUN_OPT,
+         only: str | None = typer.Option(None, "--only", help="Cycling: push only `hr` or `power`.")) -> None:
+    """Write the current zones to Garmin: running, the five HR floors into DEFAULT and RUNNING; cycling, the HR floors
+    into CYCLING and CP as FTP with the seven power floors."""
     async def work() -> Result:
+        if resolve_sport(sport) == "cycling":
+            return await _cycling().push(dry_run, only)
+        if only is not None:
+            raise _bad("--only applies to --sport cycling")
         data = zones.load()
         cur = zones.current(data)
         hr_max = (data.get("hr_max") or {}).get("bpm")
@@ -1065,4 +1131,4 @@ def push(dry_run: bool = PUSH_DRY_RUN_OPT) -> None:
                          invalidate=(GARMIN_ZONES_KEY,))
         return await run_write(spec, dry_run=dry_run)
 
-    run_command("zones push", {"dry_run": dry_run}, work)
+    run_command("zones push", {"dry_run": dry_run, "sport": sport, "only": only}, work)

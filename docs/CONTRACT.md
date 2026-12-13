@@ -159,16 +159,17 @@ Documented in `pace schema` and the skill; never repeated per response.
 Fifteen commands mutate Garmin Connect: `workout push`, `workout schedule`, `workout delete`, `log weight add`, `log weight delete`, `log hydration`, `log bp add`, `log bp delete`, `gear link`, `gear unlink`, `activity effort`, `plan push`, `plan unpush`, `zones push`, `requests apply`.
 Every one of them takes `--dry-run`; `pace schema` marks each with `"write": true` and lists them under `data.writes`.
 
-`--dry-run` makes no network call, with two exceptions that read but write nothing: `zones push --dry-run` makes one live read of the watch zones (never the cache), because the body is built on it, and `requests apply --dry-run` makes the reads its checks need (Page requests below).
+`--dry-run` makes no network call, with two exceptions that read but write nothing: `zones push --dry-run` makes one live read of the watch zones (never the cache; with `--sport cycling` one live read per set, HR zones and power zones), because the body is built on it, and `requests apply --dry-run` makes the reads its checks need (Page requests below).
 It returns `{"dry_run": true, "payload": ...}`: the exact call pace will make, so a caller can inspect precisely what would be sent before committing to it.
-The payload shape depends on the command: `workout push` shows the full Garmin workout body; `workout schedule` and `workout delete` show `{"path": ..., "json": ...}` (delete has no body); the `log` commands and `gear link`/`gear unlink` show `{"method": ..., ...arguments}` for the garminconnect call; `activity effort` shows `{"path": ..., "json": ...}` like `workout schedule`; `zones push` shows `{"before", "after", "body"}` (see Zones below); `requests apply` returns one result per request with the dry-run payloads of its writes in `did` (Page requests below).
+The payload shape depends on the command: `workout push` shows the full Garmin workout body; `workout schedule` and `workout delete` show `{"path": ..., "json": ...}` (delete has no body); the `log` commands and `gear link`/`gear unlink` show `{"method": ..., ...arguments}` for the garminconnect call; `activity effort` shows `{"path": ..., "json": ...}` like `workout schedule`; `zones push` shows `{"before", "after", "body"}`, per set with `--sport cycling` (see Zones below); `requests apply` returns one result per request with the dry-run payloads of its writes in `did` (Page requests below).
 
 `--date D` on `log weight add` and `log bp add` timestamps the entry at 12:00 local time of D, not midnight, so a day's entry cannot land in the neighbouring day once Garmin converts it to GMT.
 `log hydration` and the two deletes take a plain date (`cdate`) instead.
 
-Without `--dry-run`, a successful write returns `{"action": "create"|"delete"|"update"|"link"|"unlink", "resource": "workout"|"weight"|"hydration"|"bp"|"activity_gear"|"activity_effort"|"hr_zones", "id": <Garmin-assigned id, or null when the response carries none>, "echo": <the values you sent>}`.
-`gear link` and `gear unlink` return `link`/`unlink` on `activity_gear`; `activity effort` returns `update` on `activity_effort`; `zones push` returns `update` on `hr_zones`; all four have `id: null`.
+Without `--dry-run`, a successful write returns `{"action": "create"|"delete"|"update"|"link"|"unlink", "resource": "workout"|"weight"|"hydration"|"bp"|"activity_gear"|"activity_effort"|"hr_zones"|"cycling_zones", "id": <Garmin-assigned id, or null when the response carries none>, "echo": <the values you sent>}`.
+`gear link` and `gear unlink` return `link`/`unlink` on `activity_gear`; `activity effort` returns `update` on `activity_effort`; `zones push` returns `update` on `hr_zones` (`cycling_zones` with `--sport cycling`); all four have `id: null`.
 A failed write raises the same error envelope as a read (`docs/CONTRACT.md` error table above); no partial-success shape exists for a single write.
+`zones push --sport cycling` makes up to two writes (HR zones, then power zones): when the second fails after the first landed, the error message says which set was written.
 `plan push` and `plan unpush` are batches with their own result shape (see Plan below), and so is `requests apply` (Page requests below).
 
 Deletes are limited to workouts, weigh-ins and blood-pressure readings; activities and other resources are never deleted through `pace`.
@@ -379,10 +380,16 @@ Activities are read with `get_activities_by_date` for `from` to `min(to, today)`
 `data = {"days", "totals", "intensity_planned_s", "intensity_missing"}`.
 Each day `{"date", "sessions", "unplanned"}`; days with neither are omitted.
 A session entry is `{"id", "title", "sport", "intensity", "status", "target", "stale", "actual"}`.
-`actual` is null or `{"activity_id", "type", "duration_s", "distance_m", "elevation_m", "avg_pace_s_per_km", "avg_hr", "hr_zones_s", "rpe", "feel"}`.
+`actual` is null or `{"activity_id", "type", "duration_s", "distance_m", "elevation_m", "avg_pace_s_per_km", "avg_hr", "hr_zones_s", "avg_power_w", "norm_power_w", "power_zones_s", "power_bands_s", "rpe", "feel"}`.
 `avg_pace_s_per_km` is `1000 / averageSpeed`, null when the speed is 0.
 `hr_zones_s` holds the seconds in Garmin's five watch zones (null entries kept); `duration_s` is the moving time when above 0, else the elapsed time.
-An `unplanned` entry is an activity no session took: `{"activity_id", "type", "sport", "duration_s", "distance_m", "avg_hr", "hr_zones_s", "rpe", "feel"}`.
+`avg_power_w` and `norm_power_w` are the list row's `avgPower` and `normPower`, null without a power sensor; `power_zones_s` holds the seconds in Garmin's seven power zones (null entries kept), null when the row has none.
+Both zone lists use the floors Garmin applied to that activity, which are pace's only after a `zones push`.
+`power_bands_s` is the three-zone time by power, `{"below_lt1", "lt1_cp", "above_cp"}` in seconds: the ride's power samples on a 1 s grid (pauses left out, coasting counted as 0 W) against the current cycling LT1 power and CP.
+It is null for an activity without power and while the cycling zones have no current LT1 and LT2 power (then nothing is read); Garmin's seven power zones cannot give this split, since neither LT1 nor CP is one of their floors.
+It costs one `get_activity_details` call per ride with power, in the cache rows `zones estimate` uses (60 days for a ride older than a day); `--no-bands` skips it, and a ride whose details cannot be read has null.
+Today's thresholds are applied to every ride, whenever it was ridden.
+An `unplanned` entry is an activity no session took: `{"activity_id", "type", "sport", "duration_s", "distance_m", "avg_hr", "hr_zones_s", "avg_power_w", "norm_power_w", "power_zones_s", "power_bands_s", "rpe", "feel"}`.
 
 Each activity is used at most once, matched in this order:
 1. A session's manual `activity_id` wins and never falls back; if the activity is not in the fetched rows, or an earlier session (by date, then id) already linked the same activity, the session is `done` with only `activity_id` set in `actual`.
@@ -451,12 +458,12 @@ A 400 from Garmin surfaces as `rejected`.
 
 ## Load
 
-`pace load [--weeks N] [--weeks-ahead N] [--sport running|all] [--export PATH] [--no-cache]` returns weekly and daily training load.
+`pace load [--weeks N] [--weeks-ahead N] [--sport running|cycling|all] [--max-calls N] [--export PATH] [--no-cache]` returns weekly and daily training load.
 It is keyed by weeks (`keyed: "week"` in `pace schema`): there is no `--from` or `--to`.
 `--weeks` counts whole weeks back, this week included (default 16, at least 1).
 `--weeks-ahead` counts whole weeks after this one; by default the range runs through the week of the plan's last session, never before this week.
 The end is capped at 26 weeks ahead, also when `--weeks-ahead` asks for more.
-`--sport` is `running` (running family activities and running sessions, the default) or `all`; anything else, `--weeks 0` or a negative `--weeks-ahead` is `bad_args`.
+`--sport` is `running` (running family activities and running sessions, the default), `cycling` (the same for rides) or `all`; anything else, `--weeks 0` or a negative `--weeks-ahead` is `bad_args`.
 The range always covers whole ISO weeks (Monday to Sunday).
 
 `data = {"weeks", "days", "range": {"from", "to"}, "sport", "today"}`; `today` is the local ISO date the split between actual and projected used, so consumers cut at the same day.
@@ -483,17 +490,23 @@ The fetch reads 6 days before the first row so the first `rolling7` values are c
 It makes one `get_activities_by_date` call from that day to today (skipped when the whole range is in the future).
 That method pages internally in requests the rate limiter does not count.
 
+Cycling: for `--sport cycling` and `all`, every `actual` (week and day) also has `kj`, the work of the rides with power: `avgPower x duration / 1000` per ride, rounded to whole kJ.
+It is a measure of work done, so `planned`, `projected`, `effective` and `rolling7` have no `kj`; pace sums no TSS.
+`--sport cycling` adds to each week row `power_bands_s` (`{"below_lt1", "lt1_cp", "above_cp"}`, the sum of the rides' `power_bands_s` of Plan status above; null when no ride of the week has it) and `power_bands_missing` (the week's rides with power it leaves out), and to `data` `power_thresholds` (`{"lt1_w", "cp_w"}`, null without a current cycling LT1 and LT2 power).
+That costs one `get_activity_details` call per ride with power in the range that is not cached, newest first, capped by `--max-calls` (default 20; 0 reads the cache only; `bad_args` without `--sport cycling`); a ride past the cap counts in `power_bands_missing`, and a later run continues from the cache.
+
 ### Export
 
 `pace load --rows` returns the same rows as `--export` in `data` (a list) instead of writing a file.
 `--rows` with `--export` or with `--sport` is `bad_args`.
 
 `pace load --export PATH` takes the usual range flags and writes one JSON file for the dashboard instead of returning the load data.
-`--sport` with `--export` is `bad_args`: both sports are computed, and the envelope args echo `"sport": null`.
+`--sport` with `--export` is `bad_args`: every sport is computed, and the envelope args echo `"sport": null`.
 The file is `{"rows": [...], "meta": [{"label": "Generated", "value": ISO datetime with UTC offset}, {"label": "Command", "value": "pace load --export"}]}`, written atomically with mode 0600.
 The result is `data = {"path": PATH, "rows": n}`.
 Every row has `table` set to `week`, `day` or `next`.
-`week` rows: `week`, `start`, `sport` (`running` or `all`) and the `actual_`, `planned_`, `projected_`, `remaining_` and `missing_` values with the suffixes `km`, `elev_m` and `hours`; a side that is absent in the load data is null.
+`week` rows: `week`, `start`, `sport` (`running`, `cycling` or `all`) and the `actual_`, `planned_`, `projected_`, `remaining_` and `missing_` values with the suffixes `km`, `elev_m` and `hours`; a side that is absent in the load data is null.
+`actual_kj` is the week's `actual.kj`, null for `running`; the rows carry no `power_bands_s` (the export makes no per-ride call).
 `remaining_*` is `projected - actual` for the current week, `projected` for a future week and 0 for a past week.
 `missing_*` is the `planned.missing` count.
 `day` rows: `date`, `sport`, `projected` (true when the date is after today) and `rolling7_km`, `rolling7_elev_m`, `rolling7_hours`.
@@ -501,10 +514,10 @@ Every row has `table` set to `week`, `day` or `next`.
 
 ## Charts
 
-`pace chart KIND [ID] [--weeks N] [--weeks-ahead N] [--from D] [--to D] [--past N] [--ahead N] [--metric km|elev|hours] [--sport running|all] [--out PATH] [--no-cache]` renders one PNG chart and returns where it is.
+`pace chart KIND [ID] [--weeks N] [--weeks-ahead N] [--from D] [--to D] [--past N] [--ahead N] [--metric km|elev|hours] [--sport running|cycling|all] [--out PATH] [--no-cache]` renders one PNG chart and returns where it is.
 `data = {"path", "kind", "range": {"from", "to"}, "summary"}`; `summary` always has `empty`, true when the range holds no data, and the PNG then shows a "No data in range" note instead of marks.
 Every chart is a PNG of exactly 1200 x 675 px with one shared light style.
-Without `--out` the file is `$PACE_HOME/charts/<name>.png`, where name is `volume-<metric>[-all]-<from>-<to>` for `volume`, `activity-<id>` for `activity` and `<kind>-<from>-<to>` for the others, so two volume charts with different metrics or sports never overwrite each other.
+Without `--out` the file is `$PACE_HOME/charts/<name>.png`, where name is `volume-<metric>[-<sport>]-<from>-<to>` for `volume` and `intensity[-<sport>]-<from>-<to>` for `intensity` (the sport is named unless it is running), `activity-<id>` for `activity` and `<kind>-<from>-<to>` for the others, so two volume charts with different metrics or sports never overwrite each other.
 `--out` must end in `.png`; its parent directories are created and `path` is returned absolute.
 A negative `--past` or `--ahead` (day-ranged kinds, also `plan show`, `plan status` and `workout calendar`) is `bad_args`.
 An unknown `KIND`, an `ID` given to a kind that takes none (or missing for `activity`), or a flag the kind does not use is `bad_args`.
@@ -536,16 +549,23 @@ Kinds so far:
   The mean covers the weigh-ins within D-6 .. D and is drawn on days that have a weigh-in; the fetch reads 6 days before the range.
   `summary = {"points": [{"date", "kg", "kg_7d"}], "first", "last", "mean", "count", "empty"}`; `first`, `last` and `mean` are null when there are no weigh-ins.
 - `intensity`: per ISO week, actual time in HR zones 1-5 (stacked, left bar) next to planned time by session intensity `easy`, `moderate`, `hard` (stacked, right bar), in hours.
-  Flags: `--from`, `--to`, `--past`, `--ahead` (default: 56 days back and 14 ahead, snapped out to whole ISO weeks, Monday to Sunday; an end given with `--from`, `--to`, `--past` or `--ahead` is not snapped) and `--sport running|all` (default running).
+  Flags: `--from`, `--to`, `--past`, `--ahead` (default: 56 days back and 14 ahead, snapped out to whole ISO weeks, Monday to Sunday; an end given with `--from`, `--to`, `--past` or `--ahead` is not snapped) and `--sport running|cycling|all` (default running).
   Zone time is the sum of `hrTimeInZone_1..5` (the watch's zones) over the activities of the sport family; planned time is the `duration_s` of the sessions of that sport, skipped and rest sessions excluded.
   A range cut by explicit flags shows partial edge weeks, only the days inside it; sessions without a `duration_s` are counted per week and noted on the bar.
-  `summary = {"sport", "weeks": [{"week", "start", "zones_s": [z1..z5], "planned_s": {easy, moderate, hard}, "planned_missing", "low_share"}], "empty"}`; `low_share` is the fraction of zone time in zones 1-2 (null when no zone time).
-- `activity ID`: pace (running family, min/km, faster is up, samples under 0.5 m/s dropped) or speed (other sports, km/h), heart rate on a second axis and elevation below, all over distance.
+  `summary = {"sport", "weeks": [{"week", "start", "zones_s": [z1..z5], "zones_share": [z1..z5], "planned_s": {easy, moderate, hard}, "planned_missing", "low_share"}], "empty"}`; `zones_share` is each zone's fraction of the week's zone time and `low_share` the fraction in zones 1-2 (both null when no zone time).
+  Each part of a bar is labeled with its share of that bar (a part too thin for the text has none).
+  `summary.measure` is `hr` for all of the above.
+  With `--sport cycling` and a current cycling LT1 power and CP, the actual bar is the three-zone power time instead (below LT1, LT1 to CP, CP and above; the title names both thresholds) whenever at least one ride in range has it: `measure` is `power`, `summary` gains `power_thresholds` and each week `power_bands_s`, `power_bands_share` (each band's fraction of the week's power time, null without any), `power_bands_missing` (rides with power not read) and `rides_without_power`, the last two noted on the bar as "not counted", and `low_share` is the share below LT1.
+  It reads the rides as `pace load --sport cycling` does, with its default cap of 20 calls; `zones_s` stays in the summary.
+- `power`: the best mean power per duration over the range, one point per `maxAvgPower_N` key of the rides' list rows (1 s to 5 h, log axis), with the critical-power model `CP + W'/t` of the current cycling LT2 record drawn from 2 to 30 minutes, CP as a dotted line and the stored efforts of the range as points.
+  Flags: `--from`, `--to`, `--past`, `--ahead`; the default range is 112 days back through today. One `get_activities_by_date` call; runs are left out (their power is another measure).
+  `summary = {"rides", "curve": [{"duration_s", "power_w", "activity_id", "date"}], "cp_w", "w_prime_j", "record": {"id", "date", "source", "method", "confidence"} or null, "efforts", "empty"}`; the curve is what Garmin computed per ride, so a best effort is only as maximal as the rides were.
+- `activity ID`: pace (running family, min/km, faster is up, samples under 0.5 m/s dropped), power (a ride whose samples have power, W) or speed (other sports, km/h), heart rate on a second axis and elevation below, all over distance; a ride drawn by power gets a cadence panel when it has cadence, and its average power, heart rate and cadence (the `summary` values) as dashed lines, named in the legend and on the cadence panel.
   Takes no flags; it reads `get_activity_details` and `get_activity` (type, name, summary), both cached for a day.
   The details use the finest bucket of the `pace activity details` ladder that gives at most 300 points (raw samples when there are that few or fewer).
   The title is the activity name (else "Activity") and its local date, never the id.
   `range` is the day of the activity, `from` = `to`.
-  `summary = {"activity_id", "family", "distance_km", "moving_time_s", "avg_pace_min_km" (running) or "avg_speed_kmh" (others), "avg_hr", "elevation_gain_m", "empty"}`.
+  `summary = {"activity_id", "family", "distance_km", "moving_time_s", "avg_pace_min_km" (running) or "avg_speed_kmh" (others), "avg_hr", "elevation_gain_m", "empty"}`, and for the cycling family `avg_power_w`, `norm_power_w` and `avg_cadence_rpm` from the activity summary (null when absent).
 
 ## Sleep range
 
@@ -678,6 +698,49 @@ The due rule counts a `race_tt` record as an LT2 field test; a `race_cs` record 
 `zones add --source S [--date D] [--lt1-hr] [--lt1-pace] [--lt2-hr] [--lt2-pace] [--max-hr] [--rest-hr] [--method] [--confidence] [--activity ID]... [--notes]` returns `{"record", "current"}`.
 `--source` is required; a record needs at least one threshold value; a higher `--max-hr` raises `hr_max`.
 
+### Cycling (`--sport cycling`)
+
+`show`, `estimate`, `analyze`, `test-workout`, `add`, `accept` and `remove` take `--sport running|cycling`; without it the sport is the `sport` key of `config.toml` (`pace config show`), else `running`, and any other value is `bad_args`.
+`args` echoes `sport` as given (null without the flag).
+Each sport has its own file and nothing is copied between them: cycling uses `$PACE_HOME/zones-cycling.json`, and a record id belongs to the store of its sport.
+The methods, formulas and evidence are in `docs/superpowers/specs/2026-12-13-cycling-zones-methods.md`.
+Running output is unchanged; every cycling `data` carries `"sport": "cycling"`.
+
+File shape: `{"records", "current", "next_id", "estimates", "hr_max", "efforts", "pushed"}` (no `h4`: cycling uses no alpha1).
+`pushed` is `{"hr"?, "power"?}`, each `{"at", "floors"}`: when `zones push --sport cycling` last wrote that set (UTC, `YYYY-MM-DD HH:MM:SS`) and the floors it sent; a set never pushed has no key.
+A record is as in running with `lt1` and `lt2` as `{"hr", "power_w"}` and `cp_w`, `w_prime_j` in place of `cs_mps`, `d_prime_m`.
+An `estimates` entry is `{"date", "lt1_hr", "lt2_hr", "lt1_power", "lt2_power", "p_420", "p_720", "methods", "confidence", "partial", "c2"}`; `p_420` and `p_720` are the best 7- and 12-minute powers found, and `c2` the HR-power line `{"a", "b", "see", "n", "n_rides", "p_min", "p_max", "indoor_offset_bpm"}` or null.
+An `efforts` entry is a maximal effort the user declared, stored by `zones analyze --save`: `{"activity", "date", "duration_s", "power_w"}`, one per activity and duration.
+`accept` and `add` are also refused when LT1 power is not below LT2 power; `add` refuses `--lt1-pace`/`--lt2-pace` for cycling and `--lt1-power`/`--lt2-power`/`--w-prime` for running.
+
+`zones show --sport cycling`: `zones` is `{"rule": "lt-5z-v1", "power_rule": "coggan-7z-v1", "three_hr", "three_power", "floors", "power_floors", "floor_errors", "power_floor_errors"}`.
+`floors` (five HR floors) need a current LT1 and LT2 HR; `power_floors` (`zone1Floor`..`zone7Floor` and `functionalThresholdPower`, watts) need a current LT2 power: they are Coggan's levels (0, 55, 75, 90, 105, 120 and 150 % of FTP) with FTP set to CP; each is null without its inputs.
+`three_power` (below LT1, LT1 to CP, at or above CP) needs both powers; its bounds are not floors of the seven zones, so three-zone time is counted from power samples, not summed from zone seconds.
+`garmin` is `{"hr", "power"}`: Garmin's HR-zone entry rides are zoned from (`CYCLING`, else `DEFAULT`) and Garmin's cycling power-zone entry (`connectapi /biometric-service/powerZones/sports/all`, 5 minutes); `in_sync` is `{"hr", "power"}`, and `hr` is false while the entry read is `DEFAULT`.
+`efforts` lists the stored efforts; there is no `h4`.
+`applied` says whether floors pace pushed reached the rides recorded since: null when pace never pushed, else `{"hr", "power"}`, each null (that set never pushed) or `{"pushed_at", "rides"}`.
+`pushed_at` is UTC (`YYYY-MM-DD HH:MM:SS`); `rides` holds the newest ride (cycling family only) of each source (`manufacturer` and `deviceId`) started after the push that has the measure, at most three, newest first: `{"activity", "date", "source", "device_id", "virtual", "applied"}`.
+`applied` in a ride is true when the zone boundaries Garmin reports for it (`activity hr-zones`, `activity power-zones`: `zoneLowBoundary`) equal the pushed floors, false when they differ and null when they could not be read; `rides` is empty while no ride was recorded since the push.
+A false right after a push can mean the device had not synced the new zones before the ride; a device that keeps reporting false does not follow the `CYCLING` entry.
+The check costs one Garmin read per ride listed and set (cached for a day).
+`due.estimate` is also true when a ride since the last complete estimate has `maxAvgPower_300` above that estimate's `p_420` or `maxAvgPower_600` above its `p_720`; a current LT1 record from the proxy (below) is an estimate, so `due.field_test.lt1` is true until a drift test is saved.
+What counts as a field test: for LT1 a `CF1` record; for LT2 a `CF2` record, or stored efforts of the last 8 weeks that can carry the critical-power fit (three or more of 120 to 900 s, the shortest at most 300 s and the longest at least 600 s), dated by the newest of them. A time-trial HR record (`tt`) is not an LT2 field test.
+
+`zones estimate --sport cycling` examines only rides whose list row has `avgPower`.
+`data` is `{"sport", "lt1", "lt2", "methods": {"C1", "C2", "C3", "C5"}, "rides_used", "rides_skipped", "deferred", "calls", "estimated_seconds", "hr_max", "weeks", "extended", "summary", "record", "saved", "save_refused"}`.
+`lt2` is `{"status", "power_w", "hr", "method": "C1"|"C1+C2", "confidence", "lower_bound", "notes", "reasons"}`: `power_w` is critical power from the best 180, 420 and 720 s efforts, `lower_bound` true unless three stored efforts of 120 to 900 s (the shortest at most 300 s, the longest at least 600 s) carry the fit, and `hr` is read off the HR-power line only when its segments reach 0.90 x CP.
+`lt1` is `{"status", "hr", "power_w", "method": "C5"|"C3", "confidence", "proxy", "notes", "reasons", "suggest"}`: `C5` (HR drift at steady power in long rides) when it gives an estimate, else `C3`, 0.70 x CP with `proxy: true` and confidence low; `suggest` names the drift test (`{"test": "CF1", "power_w"}`) for a proxy or a missing LT1.
+A deferred read is `{"kind": "ride", "id", "group": "effort"|"drift"|"steady"}` or `{"kind": "list"}` (the activity list has no id or group), with `error` when a `rate_limited` or `network` failure stopped further calls.
+`rides_used` entries are `{"id", "date", "env": "indoor"|"outdoor", "hr_source": "strap"|"unknown"|"wrist"|null, "groups"}`: `unknown` is a virtual ride (its file names no sensor; it is used), `wrist` needs `--include-wrist` for the HR methods, and null means the HR source was not read.
+`--retry-h4` is `bad_args`.
+
+`zones analyze ID --sport cycling --test drift|cp|race` needs power samples (`bad_args` without); `--treadmill` is `bad_args`.
+`drift` returns `{"status", "drift_pct", "verdict", "uneven_power", "power_cv", "lt1": {"hr", "power_w"}|null, "retest_power_w", "saveable", "confidence", "halves", "bounds", "duration_s", "temperature", "reasons"}` and saves an LT1 record (`method` `CF1`) only for "at LT1" with even power.
+`cp` reads the three efforts from the laps (a lap within 15 % of 180, 420 or 720 s; the hardest matching lap counts) and returns `{"status", "efforts", "cp_w", "w_prime_j", "power_w", ...}`; it saves an LT2 record (`method` `CF2`, HR from the stored HR-power line when its segments reach 0.90 x CP, else null).
+`race` returns `class` `effort` (120 to 900 s: a critical-power point, no record), `tt` (1200 to 3600 s: an LT2 record with HR from the last 1200 s and no power, `ftp_20min_rule_w` for comparison) or `check`.
+With `--save`, `efforts_saved` lists the efforts stored as critical-power points (the valid efforts of a `cp` test, or the one `effort`), which happens even when no record is saved; a `cp` test with three valid efforts whose fit is rejected stores none.
+`zones test-workout drift|cp --sport cycling` returns a cycling workout DSL; the drift target is the current LT1 power, else the newest estimate's, else none.
+
 ### `zones push`
 
 `zones push [--dry-run]` writes the current zones to the watch (a Garmin write: show it and get the user's yes first).
@@ -687,6 +750,18 @@ Every other entry and field (`trainingMethod`, resting HR, the profile id) is se
 Success returns `{"action": "update", "resource": "hr_zones", "id": null, "echo": {"sports", "floors", "max_hr"}}` (`max_hr` null when the watch's value was kept) and drops the cached watch zones, so the next `zones show` reads them again.
 `--dry-run` makes the one read and returns `{"dry_run": true, "payload": {"before", "after", "body"}}`: the target entries as the watch has them now, the same entries as they would be sent, and the full body.
 Refusals, all before any write: `bad_args` without a current LT1 and LT2 record with HR (no Garmin call), with `floor_errors` (no Garmin call), or with `zone5Floor` not below the `maxHeartRateUsed` to be sent; `endpoint_unavailable` when the watch zones have no `DEFAULT` or `RUNNING` entry.
+The sport is `--sport`, else `sport` in `config.toml`, else running; `--only` is refused for running.
+
+`zones push --sport cycling [--only hr|power] [--dry-run]` writes the cycling zones to Garmin, which the watch or bike computer then syncs; it leaves the `DEFAULT` and `RUNNING` HR entries as they are.
+HR set: one live read of Garmin's HR zones, then `PUT /biometric-service/heartRateZones` with the full list as read, in which the `CYCLING` entry gets the five floors, `maxHeartRateUsed` under the rule above (with the cycling `hr_max`) and `changeState: "CHANGED"`; without a `CYCLING` entry one is added as a copy of `DEFAULT`.
+Garmin replaces its whole list with the one sent, so every other entry is sent as read.
+Power set: one live read of `GET /biometric-service/powerZones/sports/all`, then `PUT /biometric-service/powerZones/all` with the full list as read, in which the `CYCLING` entry gets `zone1Floor`..`zone7Floor` and `functionalThresholdPower` (= CP) as floats.
+The power write sets Garmin's cycling FTP: Garmin stamps it with the day of the write, and computes TSS and intensity factor of later rides against it.
+Without `--only` each set pace can derive is pushed and the other is named in `skipped` (`{"hr"|"power": reason}`): HR needs a current LT1 and LT2 with HR, power a current LT2 with power.
+Success returns `{"action": "update", "resource": "cycling_zones", "id": null, "echo": {"hr": {"floors", "created", "max_hr"}, "power": {"floors"}, "skipped"}}` with only the sets written (`created` true when the `CYCLING` entry was added, `max_hr` the `maxHeartRateUsed` sent), drops the cached zone reads and the cached `training cycling-ftp`, and records what was pushed and when in `zones-cycling.json` (`pushed`) for `applied` in `zones show`.
+`--dry-run` makes the live reads and returns `{"dry_run": true, "payload": {"hr": {"before", "after", "created", "body"}, "power": {"before", "after", "body"}}, "skipped"}` (`before` null when the entry would be created).
+Refusals before any write: `bad_args` when no set can be derived, when the `--only` set cannot, or with `zone5Floor` not below the `maxHeartRateUsed` to be sent; `endpoint_unavailable` when Garmin's HR zones have neither a `CYCLING` nor a `DEFAULT` entry, or its power zones no `CYCLING` entry.
+Live-verified 2026-12-13: adding a `CYCLING` HR entry by a raw `PUT` (plan Task 0), and `zones push --sport cycling --only power` with changed values, read back as sent with the other sports' entries unchanged and `training cycling-ftp` showing the new FTP dated that day (`biometricSourceType` `MANUAL`); the HR set has not been pushed with this command, and `applied` has not yet seen a ride.
 
 ## Export
 

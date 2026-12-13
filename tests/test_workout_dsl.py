@@ -183,6 +183,8 @@ def test_estimate_duration() -> None:
     assert estimate_duration_s(_dsl()["steps"]) == 900 + 3 * (600 + 180) + 0   # distance cooldown has no pace -> 0
     with_pace = [{"type": "interval", "distance": "1km", "target": {"pace": "4:00-5:00"}}]
     assert estimate_duration_s(with_pace) == 270          # 1000 m at midpoint 4:30/km
+    ride = [{"type": "interval", "duration": "10m"}, {"type": "cooldown", "distance": "10km"}]
+    assert estimate_duration_s(ride, "cycling") == 600 + 1200 and estimate_duration_s(ride, "running") == 600   # 30 km/h
 
 
 @pytest.mark.parametrize("dsl, path", [

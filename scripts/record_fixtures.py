@@ -126,6 +126,7 @@ def main() -> None:
     for name in ("status", "readiness", "endurance", "fitness-age", "hill-score"):
         record(f"training_{name}", ["training", name, *d])
     record("training_race-predictions", ["training", "race-predictions"])
+    record("training_cycling-ftp", ["training", "cycling-ftp"])
     devices = record("device_list", ["device", "list"])
     record("device_last-used", ["device", "last-used"])
     record("device_alarms", ["device", "alarms"])

@@ -253,6 +253,15 @@ REGISTRY: tuple[EndpointSpec, ...] = (
                      "timeHalfMarathon",
                      "timeMarathon",
                  )),
+    EndpointSpec("training", "cycling-ftp", "The cycling FTP stored on Garmin (set by hand or auto-detected), with "
+                 "its date and source; a number Garmin uses for power zones and TSS, not a pace threshold.",
+                 "get_cycling_ftp", TTL_TRAINING,
+                 default_fields=(
+                     "functionalThresholdPower",
+                     "calendarDate",
+                     "biometricSourceType",
+                     "isStale",
+                 )),
     # device
     EndpointSpec("device", "list", "Registered devices.", "get_devices", TTL_STATIC,
                  default_fields=(

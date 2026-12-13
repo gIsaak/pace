@@ -195,7 +195,7 @@ def test_zones_in_schema() -> None:
     for name in names:
         assert "write" not in entries[name], name
         assert bool(entries[name].get("local_write")) is (name in writes), name
-    assert entries["zones push"]["write"] is True and entries["zones push"]["flags"] == ["--dry-run"]
+    assert entries["zones push"]["write"] is True and entries["zones push"]["flags"] == ["--dry-run", "--sport", "--only"]
     assert "local_write" not in entries["zones push"]
     assert entries["zones add"]["required_flags"] == ["--source"]
     assert entries["zones analyze"]["required_flags"] == ["--test"]
@@ -237,3 +237,17 @@ def test_exportable_flags_and_export_block() -> None:
 def test_exportable_static_names_exist() -> None:
     from pace.commands.schema import EXPORTABLE_STATIC
     assert EXPORTABLE_STATIC <= {c["name"] for c in build_schema(None)["commands"]}
+
+
+def test_zones_sport_in_schema() -> None:
+    data = build_schema(None)
+    entries = {c["name"]: c for c in data["commands"]}
+    for name in ("zones show", "zones estimate", "zones analyze", "zones test-workout", "zones add", "zones accept",
+                 "zones remove"):
+        assert "--sport" in entries[name]["flags"] and "--sport cycling" in entries[name]["help"], name
+    assert {"--lt1-power", "--lt2-power", "--w-prime"} <= set(entries["zones add"]["flags"])
+    z = data["zones"]
+    assert z["sports"] == ["running", "cycling"] and z["path"] == "$PACE_HOME/zones.json"
+    assert z["cycling"]["path"] == "$PACE_HOME/zones-cycling.json" and z["cycling"]["power_rule"] == "coggan-7z-v1"
+    assert z["cycling"]["tests"] == ["drift", "cp"] and z["cycling"]["analyze_tests"] == ["drift", "cp", "race"]
+    assert z["cycling"]["lt1_proxy_fraction"] == 0.70
