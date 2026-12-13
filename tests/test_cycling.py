@@ -384,3 +384,20 @@ def test_test_workouts_build() -> None:
         assert build_workout(dsl)["sportType"]["sportTypeKey"] == "cycling"
     with pytest.raises(ValueError):
         cy.test_workout("ramp", lt1_power=None, from_record=False)
+
+
+# --- three-zone time and work ---
+
+def test_power_bands_count_seconds_by_power_and_skip_pauses() -> None:
+    rows = table((600, 150), (300, 200), (120, 254), (60, 0))
+    rows += table((300, 300), start=rows[-1]["t"] + 600)          # a 10-minute pause, then 5 min hard
+    rows[10]["power"] = None                                      # a dropout is not counted, nor the second before it
+    assert cy.power_bands(rows, 178, 254) == {"below_lt1": 600 - 2 + 60, "lt1_cp": 300, "above_cp": 120 + 300}
+    assert cy.power_bands(table((60, None)), 178, 254) is None and cy.power_bands([], 178, 254) is None
+
+
+def test_work_kj_is_average_power_times_timer_time() -> None:
+    row = {"activityType": {"typeKey": "road_biking"}, "avgPower": 189.0, "duration": 6305.5}
+    assert cy.work_kj(row) == pytest.approx(1191.7, abs=0.1)
+    assert cy.work_kj({**row, "avgPower": None}) is None and cy.work_kj({**row, "duration": None}) is None
+    assert cy.work_kj({**row, "activityType": "running"}) is None          # running power is another measure

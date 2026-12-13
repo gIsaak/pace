@@ -5,7 +5,7 @@ from typing import Any
 
 import typer
 
-from pace import matching, plan, planpush
+from pace import matching, plan, planpush, ridebands
 from pace.cache import Cache, CacheTracker
 from pace.commands._helpers import cached_call, read_json
 from pace.dates import parse_date
@@ -108,6 +108,8 @@ def status(from_: str | None = typer.Option(None, "--from", help="Range start; d
            ahead: int = typer.Option(7, "--ahead", help="Days after today when --to is not given."),
            no_effort: bool = typer.Option(False, "--no-effort",
                                           help="Skip RPE and feel: they cost one Garmin call per activity (cached one day)."),
+           no_bands: bool = typer.Option(False, "--no-bands",
+                                         help="Skip power_bands_s: it costs one Garmin call per ride with power (cached 60 days)."),
            no_cache: bool = NO_CACHE_OPT) -> None:
     """Planned vs done for a range: sessions matched to Garmin activities, unplanned activities, totals."""
     async def work() -> Result:
@@ -127,11 +129,17 @@ def status(from_: str | None = typer.Option(None, "--from", help="Range start; d
                     except PaceError:  # one unreadable activity leaves its rpe and feel null, not the whole call
                         continue
                     effort[a["activityId"]] = {"rpe": full.get("rpe"), "feel": full.get("feel")}
+            if not no_bands:
+                bands = await ridebands.ride_bands(rows, today=today, cache=cache, tracker=tracker, refresh=no_cache,
+                                                   max_calls=None)
+                for rid, b in bands["bands"].items():
+                    effort.setdefault(rid, {})["power_bands_s"] = b
         finally:
             cache.close()
         return Result(matching.match(sessions, rows, today=today, effort=effort), tracker.report())
 
-    run("plan status", {"from": from_, "to": to, "past": past, "ahead": ahead, "no_effort": no_effort}, work)
+    run("plan status", {"from": from_, "to": to, "past": past, "ahead": ahead, "no_effort": no_effort,
+                        "no_bands": no_bands}, work)
 
 
 @app.command("meta")

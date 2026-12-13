@@ -30,7 +30,7 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | cache | `pace cache stats` | none | How big is the local cache? |
 | cache | `pace cache path` | none | Where is the cache database? |
 | cache | `pace cache clear` | none | Drop every cached response. |
-| chart | `pace chart` | none | Render a PNG: volume, plan, recovery, sleep, weight, intensity, or activity ID. |
+| chart | `pace chart` | none | Render a PNG: volume, plan, recovery, sleep, weight, intensity, power (best power by duration with the critical-power model), or activity ID. |
 | config | `pace config show` | none | What is the effective configuration? |
 | config | `pace config path` | none | Where is the config file? |
 | device | `pace device list` | none | Which devices are registered? |
@@ -55,7 +55,7 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | goal | `pace goal list` | none | Which Garmin goals are active? |
 | goal | `pace goal personal-records` | none | What are my personal records? |
 | init | `pace init` | none | (L) Create or refresh an athlete folder; with no DIR it refreshes the skills, offered when `pace auth status` says `skills_current` false. Tell the user its `notes`. `--adopt` (move the default data in, or finish a move that stopped) is the user's own step. |
-| load | `pace load` | week | How much did I train per week and day (km, D+, hours), actual vs planned, with the rolling 7-day sum? |
+| load | `pace load` | week | How much did I train per week and day (km, D+, hours), actual vs planned, with the rolling 7-day sum? `--sport cycling` adds kJ and, per week, `power_bands_s` (seconds below LT1, LT1 to CP, at or above CP), at one Garmin call per ride not yet cached (`--max-calls`, default 20). |
 | log | `pace log weight list` | date | When did I last weigh in, and what were the values? |
 | log | `pace log weight add` | none | (G) Record a weigh-in. |
 | log | `pace log weight delete` | id+date | (G) Delete a weigh-in. |
@@ -64,7 +64,7 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | log | `pace log bp delete` | id+date | (G) Delete a blood pressure reading. |
 | log | `pace log hydration` | none | (G) Add water intake for a day. |
 | plan | `pace plan show` | none | What is the plan (meta, blocks, sessions in a range)? |
-| plan | `pace plan status` | date | Planned vs done: matched sessions with actuals, zone time, RPE and feel, unplanned activities, totals. |
+| plan | `pace plan status` | date | Planned vs done: matched sessions with actuals, zone time, RPE and feel, unplanned activities, totals. A ride with power also has `power_bands_s` (seconds below LT1, LT1 to CP, at or above CP), one Garmin call per ride; `--no-bands` skips it. |
 | plan | `pace plan new` | none | (L) Start a new plan; the old one is archived. |
 | plan | `pace plan meta` | none | (L) Set the plan's name, goal or event date. |
 | plan | `pace plan block add` | none | (L) Add a block (phase, start, end, focus). |

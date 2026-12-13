@@ -397,3 +397,69 @@ def test_activity_title_uses_name_and_date(tmp_path, monkeypatch) -> None:
                         "activityDetailMetrics": []}
     activity.render(empty, tmp_path / "c.png")
     assert titles == ["Activity (2026-11-10)"]
+
+
+def _ride(aid: int, day: str, power: float | None = 200.0, **kw) -> dict:
+    return {"activityId": aid, "startTimeLocal": f"{day} 07:00:00", "activityType": "road_biking", "avgPower": power,
+            "duration": 3600, **kw}
+
+
+def test_intensity_cycling_draws_three_zone_power_time(tmp_path) -> None:
+    from pace.charts import intensity
+
+    acts = [{**_ride(1, "2026-11-10"), "hrTimeInZone_1": 3000, "hrTimeInZone_2": 600}, _ride(2, "2026-11-12"),
+            _ride(3, "2026-11-13", power=None), _zoned(4, "2026-11-11", "running", (600, 0, 0, 0, 0))]
+    data = {"activities": acts, "sessions": [_session(1, "2026-11-11", 10, sport="cycling")], "sport": "cycling",
+            "bands": {"thresholds": {"lt1_w": 178, "cp_w": 254}, "missing": [2],
+                      "bands": {1: {"below_lt1": 2700, "lt1_cp": 600, "above_cp": 300}}},
+            "range": {"from": "2026-11-09", "to": "2026-11-15"}, "today": TODAY.isoformat()}
+    out = tmp_path / "i.png"
+    summary = intensity.render(data, out)
+    assert _png_size(out) == (1200, 675) and summary["measure"] == "power"
+    assert summary["power_thresholds"] == {"lt1_w": 178, "cp_w": 254}
+    (week,) = summary["weeks"]
+    assert week["power_bands_s"] == {"below_lt1": 2700, "lt1_cp": 600, "above_cp": 300} and week["low_share"] == 0.75
+    assert week["power_bands_missing"] == 1 and week["rides_without_power"] == 1 and week["zones_s"][0] == 3000
+    assert week["power_bands_share"] == {"below_lt1": 0.75, "lt1_cp": 0.17, "above_cp": 0.08}
+    assert week["zones_share"] == [0.83, 0.17, 0.0, 0.0, 0.0]
+    hr = intensity.render({**data, "bands": {"thresholds": None, "bands": {}, "missing": [1, 2]}}, out)
+    assert hr["measure"] == "hr" and "power_bands_s" not in hr["weeks"][0] and hr["weeks"][0]["low_share"] == 1.0
+
+
+def test_power_chart_takes_the_best_of_each_duration(tmp_path) -> None:
+    from pace.charts import power
+
+    rides = [_ride(1, "2026-11-10", maxAvgPower_5=900.0, maxAvgPower_300=310.4, maxAvgPower_1200=250.0),
+             _ride(2, "2026-11-12", maxAvgPower_5=700.0, maxAvgPower_300=320.0)]
+    data = {"rides": rides, "record": {"id": 3, "date": "2026-11-15", "source": "estimate", "method": "C1", "confidence": "low",
+                                       "cp_w": 254.4, "w_prime_j": 11875},
+            "efforts": [{"activity": 2, "date": "2026-11-12", "duration_s": 300, "power_w": 320.0},
+                        {"activity": 9, "date": "2026-08-01", "duration_s": 720, "power_w": 280.0}],
+            "range": {"from": "2026-11-01", "to": "2026-11-18"}, "today": TODAY.isoformat()}
+    out = tmp_path / "p.png"
+    summary = power.render(data, out)
+    assert _png_size(out) == (1200, 675) and summary["rides"] == 2 and summary["empty"] is False
+    assert summary["curve"] == [{"duration_s": 5, "power_w": 900, "activity_id": 1, "date": "2026-11-10"},
+                                {"duration_s": 300, "power_w": 320, "activity_id": 2, "date": "2026-11-12"},
+                                {"duration_s": 1200, "power_w": 250, "activity_id": 1, "date": "2026-11-10"}]
+    assert summary["cp_w"] == 254.4 and summary["record"]["id"] == 3 and len(summary["efforts"]) == 1
+    empty = power.render({**data, "rides": [], "record": None, "efforts": []}, out)
+    assert empty["empty"] is True and empty["cp_w"] is None and empty["record"] is None
+
+
+def test_activity_chart_ride_with_power_and_cadence(tmp_path) -> None:
+    from pace.charts import activity
+
+    keys = ("directTimestamp", "directHeartRate", "directSpeed", "sumDistance", "directElevation", "directPower", "directBikeCadence")
+    rows = [{"metrics": [1_700_000_000_000 + i * 60_000, 140 + i, 8.0, i * 480.0, 100 + i, 200 + 10 * i, 85 + i]} for i in range(6)]
+    data = {"details": {"metricDescriptors": [{"key": k, "metricsIndex": i} for i, k in enumerate(keys)], "activityDetailMetrics": rows},
+            "family": "cycling", "id": 9, "range": {"from": "2026-11-10", "to": "2026-11-10"},
+            "info": {"summaryDTO": {"distance": 2400.0, "movingDuration": 300.0, "averageSpeed": 8.0, "averageHR": 142,
+                                    "averagePower": 224.6, "normalizedPower": 231.0, "averageBikeCadence": 87.4}}}
+    out = tmp_path / "a.png"
+    summary = activity.render(data, out)
+    assert _png_size(out) == (1200, 675)
+    assert (summary["avg_power_w"], summary["norm_power_w"], summary["avg_cadence_rpm"]) == (225, 231, 87)
+    assert activity._by_power(data, activity._series(data)) is True
+    speed_only = activity.render(_activity_data("cycling", [6.0, 7.0, 8.0]), out)
+    assert speed_only["avg_power_w"] is None and "avg_power_w" not in activity.render(_activity_data("running", [3.0, 3.2]), out)

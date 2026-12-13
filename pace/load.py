@@ -3,6 +3,7 @@
 from datetime import date, timedelta
 from typing import Any
 
+from pace import cycling as cy
 from pace import plan as plan_store
 from pace.cache import Cache
 from pace.commands._helpers import cached_call
@@ -56,14 +57,30 @@ def _session_values(s: dict) -> tuple[dict[str, float], dict[str, int]]:
 
 
 def aggregate(activities: list[dict], sessions: list[dict], *, start: date, end: date, today: date,
-              sport: str) -> dict:
-    """Week and day rows for start..end. Inputs may reach 6 days before start (rolling7 of the first rows)."""
+              sport: str, bands: dict[str, Any] | None = None) -> dict:
+    """Week and day rows for start..end. Inputs may reach 6 days before start (rolling7 of the first rows).
+
+    For `cycling` and `all`, `actual` also carries `kj`: the work of the rides with power (average power x
+    timer time), a measure of what was done, with no planned or projected twin. `bands` (the result of
+    `ridebands.ride_bands`) adds the three-zone power time per week: `power_bands_s`, null when no ride of the
+    week has it, and `power_bands_missing`, the rides with power it leaves out."""
+    with_work = sport != "running"
     actual: dict[date, dict[str, float]] = {}
+    work: dict[date, float] = {}
+    rides: dict[date, list[int]] = {}
     for a in activities:
         if sport != "all" and family(_type_key(a)) != sport:
             continue
         day = date.fromisoformat((a.get("startTimeLocal") or "")[:10])
         _add(actual.setdefault(day, _zero()), _activity_values(a))
+        kj = cy.work_kj(a)
+        if kj is not None:
+            work[day] = work.get(day, 0.0) + kj
+            rides.setdefault(day, []).append(a["activityId"])
+
+    def done(d: date) -> dict[str, float]:
+        vals = _round(actual.get(d, _zero()))
+        return {**vals, "kj": round(work.get(d, 0.0))} if with_work else vals
     planned: dict[date, dict[str, float]] = {}
     missing: dict[date, dict[str, int]] = {}
     for s in sessions:
@@ -95,15 +112,18 @@ def aggregate(activities: list[dict], sessions: list[dict], *, start: date, end:
             _add(roll, v)
         days.append({
             "date": d.isoformat(),
-            "actual": _round(actual.get(d, _zero())) if d <= today else None,
+            "actual": done(d) if d <= today else None,
             "planned": {**_round(planned[d]), "missing": missing[d]} if d in planned else None,
             "effective": _round(eff), "rolling7": _round(roll),
         })
         mon = _monday(d)
         w = weeks.setdefault(week_key(d), {"start": mon, "actual": _zero(), "planned": _zero(),
-                                           "missing": dict.fromkeys(METRICS, 0), "projected": _zero()})
+                                           "missing": dict.fromkeys(METRICS, 0), "projected": _zero(),
+                                           "kj": 0.0, "rides": []})
         if d <= today:
             _add(w["actual"], actual.get(d, _zero()))
+            w["kj"] += work.get(d, 0.0)
+            w["rides"] += rides.get(d, [])
         if d in planned:
             _add(w["planned"], planned[d])
             for k in METRICS:
@@ -114,14 +134,24 @@ def aggregate(activities: list[dict], sessions: list[dict], *, start: date, end:
     rows = []
     for key, w in weeks.items():
         sunday = w["start"] + timedelta(days=6)
-        rows.append({
-            "week": key, "start": w["start"].isoformat(),
-            "actual": _round(w["actual"]) if w["start"] <= today else None,
+        act = _round(w["actual"]) if w["start"] <= today else None
+        if act is not None and with_work:
+            act["kj"] = round(w["kj"])
+        row = {
+            "week": key, "start": w["start"].isoformat(), "actual": act,
             "planned": {**_round(w["planned"]), "missing": w["missing"]} if sunday >= today else None,
             "projected": _round(w["projected"]),
-        })
-    return {"weeks": rows, "days": days, "range": {"from": start.isoformat(), "to": end.isoformat()},
-            "sport": sport, "today": today.isoformat()}
+        }
+        if bands is not None:
+            have = [bands["bands"][i] for i in w["rides"] if i in bands["bands"]]
+            row["power_bands_s"] = {k: sum(b[k] for b in have) for k in cy.BAND_KEYS} if have else None
+            row["power_bands_missing"] = len(w["rides"]) - len(have)
+        rows.append(row)
+    out = {"weeks": rows, "days": days, "range": {"from": start.isoformat(), "to": end.isoformat()},
+           "sport": sport, "today": today.isoformat()}
+    if bands is not None:
+        out["power_thresholds"] = bands["thresholds"]
+    return out
 
 
 def default_range(plan_data: dict, *, today: date, weeks: int, weeks_ahead: int | None) -> tuple[date, date]:

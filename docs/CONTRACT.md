@@ -380,12 +380,16 @@ Activities are read with `get_activities_by_date` for `from` to `min(to, today)`
 `data = {"days", "totals", "intensity_planned_s", "intensity_missing"}`.
 Each day `{"date", "sessions", "unplanned"}`; days with neither are omitted.
 A session entry is `{"id", "title", "sport", "intensity", "status", "target", "stale", "actual"}`.
-`actual` is null or `{"activity_id", "type", "duration_s", "distance_m", "elevation_m", "avg_pace_s_per_km", "avg_hr", "hr_zones_s", "avg_power_w", "norm_power_w", "power_zones_s", "rpe", "feel"}`.
+`actual` is null or `{"activity_id", "type", "duration_s", "distance_m", "elevation_m", "avg_pace_s_per_km", "avg_hr", "hr_zones_s", "avg_power_w", "norm_power_w", "power_zones_s", "power_bands_s", "rpe", "feel"}`.
 `avg_pace_s_per_km` is `1000 / averageSpeed`, null when the speed is 0.
 `hr_zones_s` holds the seconds in Garmin's five watch zones (null entries kept); `duration_s` is the moving time when above 0, else the elapsed time.
 `avg_power_w` and `norm_power_w` are the list row's `avgPower` and `normPower`, null without a power sensor; `power_zones_s` holds the seconds in Garmin's seven power zones (null entries kept), null when the row has none.
 Both zone lists use the floors Garmin applied to that activity, which are pace's only after a `zones push`.
-An `unplanned` entry is an activity no session took: `{"activity_id", "type", "sport", "duration_s", "distance_m", "avg_hr", "hr_zones_s", "avg_power_w", "norm_power_w", "power_zones_s", "rpe", "feel"}`.
+`power_bands_s` is the three-zone time by power, `{"below_lt1", "lt1_cp", "above_cp"}` in seconds: the ride's power samples on a 1 s grid (pauses left out, coasting counted as 0 W) against the current cycling LT1 power and CP.
+It is null for an activity without power and while the cycling zones have no current LT1 and LT2 power (then nothing is read); Garmin's seven power zones cannot give this split, since neither LT1 nor CP is one of their floors.
+It costs one `get_activity_details` call per ride with power, in the cache rows `zones estimate` uses (60 days for a ride older than a day); `--no-bands` skips it, and a ride whose details cannot be read has null.
+Today's thresholds are applied to every ride, whenever it was ridden.
+An `unplanned` entry is an activity no session took: `{"activity_id", "type", "sport", "duration_s", "distance_m", "avg_hr", "hr_zones_s", "avg_power_w", "norm_power_w", "power_zones_s", "power_bands_s", "rpe", "feel"}`.
 
 Each activity is used at most once, matched in this order:
 1. A session's manual `activity_id` wins and never falls back; if the activity is not in the fetched rows, or an earlier session (by date, then id) already linked the same activity, the session is `done` with only `activity_id` set in `actual`.
@@ -454,12 +458,12 @@ A 400 from Garmin surfaces as `rejected`.
 
 ## Load
 
-`pace load [--weeks N] [--weeks-ahead N] [--sport running|all] [--export PATH] [--no-cache]` returns weekly and daily training load.
+`pace load [--weeks N] [--weeks-ahead N] [--sport running|cycling|all] [--max-calls N] [--export PATH] [--no-cache]` returns weekly and daily training load.
 It is keyed by weeks (`keyed: "week"` in `pace schema`): there is no `--from` or `--to`.
 `--weeks` counts whole weeks back, this week included (default 16, at least 1).
 `--weeks-ahead` counts whole weeks after this one; by default the range runs through the week of the plan's last session, never before this week.
 The end is capped at 26 weeks ahead, also when `--weeks-ahead` asks for more.
-`--sport` is `running` (running family activities and running sessions, the default) or `all`; anything else, `--weeks 0` or a negative `--weeks-ahead` is `bad_args`.
+`--sport` is `running` (running family activities and running sessions, the default), `cycling` (the same for rides) or `all`; anything else, `--weeks 0` or a negative `--weeks-ahead` is `bad_args`.
 The range always covers whole ISO weeks (Monday to Sunday).
 
 `data = {"weeks", "days", "range": {"from", "to"}, "sport", "today"}`; `today` is the local ISO date the split between actual and projected used, so consumers cut at the same day.
@@ -486,17 +490,23 @@ The fetch reads 6 days before the first row so the first `rolling7` values are c
 It makes one `get_activities_by_date` call from that day to today (skipped when the whole range is in the future).
 That method pages internally in requests the rate limiter does not count.
 
+Cycling: for `--sport cycling` and `all`, every `actual` (week and day) also has `kj`, the work of the rides with power: `avgPower x duration / 1000` per ride, rounded to whole kJ.
+It is a measure of work done, so `planned`, `projected`, `effective` and `rolling7` have no `kj`; pace sums no TSS.
+`--sport cycling` adds to each week row `power_bands_s` (`{"below_lt1", "lt1_cp", "above_cp"}`, the sum of the rides' `power_bands_s` of Plan status above; null when no ride of the week has it) and `power_bands_missing` (the week's rides with power it leaves out), and to `data` `power_thresholds` (`{"lt1_w", "cp_w"}`, null without a current cycling LT1 and LT2 power).
+That costs one `get_activity_details` call per ride with power in the range that is not cached, newest first, capped by `--max-calls` (default 20; 0 reads the cache only; `bad_args` without `--sport cycling`); a ride past the cap counts in `power_bands_missing`, and a later run continues from the cache.
+
 ### Export
 
 `pace load --rows` returns the same rows as `--export` in `data` (a list) instead of writing a file.
 `--rows` with `--export` or with `--sport` is `bad_args`.
 
 `pace load --export PATH` takes the usual range flags and writes one JSON file for the dashboard instead of returning the load data.
-`--sport` with `--export` is `bad_args`: both sports are computed, and the envelope args echo `"sport": null`.
+`--sport` with `--export` is `bad_args`: every sport is computed, and the envelope args echo `"sport": null`.
 The file is `{"rows": [...], "meta": [{"label": "Generated", "value": ISO datetime with UTC offset}, {"label": "Command", "value": "pace load --export"}]}`, written atomically with mode 0600.
 The result is `data = {"path": PATH, "rows": n}`.
 Every row has `table` set to `week`, `day` or `next`.
-`week` rows: `week`, `start`, `sport` (`running` or `all`) and the `actual_`, `planned_`, `projected_`, `remaining_` and `missing_` values with the suffixes `km`, `elev_m` and `hours`; a side that is absent in the load data is null.
+`week` rows: `week`, `start`, `sport` (`running`, `cycling` or `all`) and the `actual_`, `planned_`, `projected_`, `remaining_` and `missing_` values with the suffixes `km`, `elev_m` and `hours`; a side that is absent in the load data is null.
+`actual_kj` is the week's `actual.kj`, null for `running`; the rows carry no `power_bands_s` (the export makes no per-ride call).
 `remaining_*` is `projected - actual` for the current week, `projected` for a future week and 0 for a past week.
 `missing_*` is the `planned.missing` count.
 `day` rows: `date`, `sport`, `projected` (true when the date is after today) and `rolling7_km`, `rolling7_elev_m`, `rolling7_hours`.
@@ -504,10 +514,10 @@ Every row has `table` set to `week`, `day` or `next`.
 
 ## Charts
 
-`pace chart KIND [ID] [--weeks N] [--weeks-ahead N] [--from D] [--to D] [--past N] [--ahead N] [--metric km|elev|hours] [--sport running|all] [--out PATH] [--no-cache]` renders one PNG chart and returns where it is.
+`pace chart KIND [ID] [--weeks N] [--weeks-ahead N] [--from D] [--to D] [--past N] [--ahead N] [--metric km|elev|hours] [--sport running|cycling|all] [--out PATH] [--no-cache]` renders one PNG chart and returns where it is.
 `data = {"path", "kind", "range": {"from", "to"}, "summary"}`; `summary` always has `empty`, true when the range holds no data, and the PNG then shows a "No data in range" note instead of marks.
 Every chart is a PNG of exactly 1200 x 675 px with one shared light style.
-Without `--out` the file is `$PACE_HOME/charts/<name>.png`, where name is `volume-<metric>[-all]-<from>-<to>` for `volume`, `activity-<id>` for `activity` and `<kind>-<from>-<to>` for the others, so two volume charts with different metrics or sports never overwrite each other.
+Without `--out` the file is `$PACE_HOME/charts/<name>.png`, where name is `volume-<metric>[-<sport>]-<from>-<to>` for `volume` and `intensity[-<sport>]-<from>-<to>` for `intensity` (the sport is named unless it is running), `activity-<id>` for `activity` and `<kind>-<from>-<to>` for the others, so two volume charts with different metrics or sports never overwrite each other.
 `--out` must end in `.png`; its parent directories are created and `path` is returned absolute.
 A negative `--past` or `--ahead` (day-ranged kinds, also `plan show`, `plan status` and `workout calendar`) is `bad_args`.
 An unknown `KIND`, an `ID` given to a kind that takes none (or missing for `activity`), or a flag the kind does not use is `bad_args`.
@@ -539,16 +549,23 @@ Kinds so far:
   The mean covers the weigh-ins within D-6 .. D and is drawn on days that have a weigh-in; the fetch reads 6 days before the range.
   `summary = {"points": [{"date", "kg", "kg_7d"}], "first", "last", "mean", "count", "empty"}`; `first`, `last` and `mean` are null when there are no weigh-ins.
 - `intensity`: per ISO week, actual time in HR zones 1-5 (stacked, left bar) next to planned time by session intensity `easy`, `moderate`, `hard` (stacked, right bar), in hours.
-  Flags: `--from`, `--to`, `--past`, `--ahead` (default: 56 days back and 14 ahead, snapped out to whole ISO weeks, Monday to Sunday; an end given with `--from`, `--to`, `--past` or `--ahead` is not snapped) and `--sport running|all` (default running).
+  Flags: `--from`, `--to`, `--past`, `--ahead` (default: 56 days back and 14 ahead, snapped out to whole ISO weeks, Monday to Sunday; an end given with `--from`, `--to`, `--past` or `--ahead` is not snapped) and `--sport running|cycling|all` (default running).
   Zone time is the sum of `hrTimeInZone_1..5` (the watch's zones) over the activities of the sport family; planned time is the `duration_s` of the sessions of that sport, skipped and rest sessions excluded.
   A range cut by explicit flags shows partial edge weeks, only the days inside it; sessions without a `duration_s` are counted per week and noted on the bar.
-  `summary = {"sport", "weeks": [{"week", "start", "zones_s": [z1..z5], "planned_s": {easy, moderate, hard}, "planned_missing", "low_share"}], "empty"}`; `low_share` is the fraction of zone time in zones 1-2 (null when no zone time).
-- `activity ID`: pace (running family, min/km, faster is up, samples under 0.5 m/s dropped) or speed (other sports, km/h), heart rate on a second axis and elevation below, all over distance.
+  `summary = {"sport", "weeks": [{"week", "start", "zones_s": [z1..z5], "zones_share": [z1..z5], "planned_s": {easy, moderate, hard}, "planned_missing", "low_share"}], "empty"}`; `zones_share` is each zone's fraction of the week's zone time and `low_share` the fraction in zones 1-2 (both null when no zone time).
+  Each part of a bar is labeled with its share of that bar (a part too thin for the text has none).
+  `summary.measure` is `hr` for all of the above.
+  With `--sport cycling` and a current cycling LT1 power and CP, the actual bar is the three-zone power time instead (below LT1, LT1 to CP, CP and above; the title names both thresholds) whenever at least one ride in range has it: `measure` is `power`, `summary` gains `power_thresholds` and each week `power_bands_s`, `power_bands_share` (each band's fraction of the week's power time, null without any), `power_bands_missing` (rides with power not read) and `rides_without_power`, the last two noted on the bar as "not counted", and `low_share` is the share below LT1.
+  It reads the rides as `pace load --sport cycling` does, with its default cap of 20 calls; `zones_s` stays in the summary.
+- `power`: the best mean power per duration over the range, one point per `maxAvgPower_N` key of the rides' list rows (1 s to 5 h, log axis), with the critical-power model `CP + W'/t` of the current cycling LT2 record drawn from 2 to 30 minutes, CP as a dotted line and the stored efforts of the range as points.
+  Flags: `--from`, `--to`, `--past`, `--ahead`; the default range is 112 days back through today. One `get_activities_by_date` call; runs are left out (their power is another measure).
+  `summary = {"rides", "curve": [{"duration_s", "power_w", "activity_id", "date"}], "cp_w", "w_prime_j", "record": {"id", "date", "source", "method", "confidence"} or null, "efforts", "empty"}`; the curve is what Garmin computed per ride, so a best effort is only as maximal as the rides were.
+- `activity ID`: pace (running family, min/km, faster is up, samples under 0.5 m/s dropped), power (a ride whose samples have power, W) or speed (other sports, km/h), heart rate on a second axis and elevation below, all over distance; a ride drawn by power gets a cadence panel when it has cadence, and its average power, heart rate and cadence (the `summary` values) as dashed lines, named in the legend and on the cadence panel.
   Takes no flags; it reads `get_activity_details` and `get_activity` (type, name, summary), both cached for a day.
   The details use the finest bucket of the `pace activity details` ladder that gives at most 300 points (raw samples when there are that few or fewer).
   The title is the activity name (else "Activity") and its local date, never the id.
   `range` is the day of the activity, `from` = `to`.
-  `summary = {"activity_id", "family", "distance_km", "moving_time_s", "avg_pace_min_km" (running) or "avg_speed_kmh" (others), "avg_hr", "elevation_gain_m", "empty"}`.
+  `summary = {"activity_id", "family", "distance_km", "moving_time_s", "avg_pace_min_km" (running) or "avg_speed_kmh" (others), "avg_hr", "elevation_gain_m", "empty"}`, and for the cycling family `avg_power_w`, `norm_power_w` and `avg_cadence_rpm` from the activity summary (null when absent).
 
 ## Sleep range
 

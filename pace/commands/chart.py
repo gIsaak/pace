@@ -16,16 +16,16 @@ from pace.envelope import PaceError, Result, run
 from pace.factory import NO_CACHE_OPT
 
 METRICS = ("km", "elev", "hours")
-SPORTS = ("running", "all")
+SPORTS = ("running", "cycling", "all")
 WEEK_FLAGS = ("--weeks", "--weeks-ahead", "--metric")
 DAY_FLAGS = ("--from", "--to", "--past", "--ahead")
 #: Flags each kind accepts besides --out and --no-cache; a flag given to another kind is bad_args.
 KIND_FLAGS: dict[str, tuple[str, ...]] = {"volume": (*WEEK_FLAGS, "--sport"), "plan": DAY_FLAGS, "recovery": DAY_FLAGS,
                                     "sleep": DAY_FLAGS, "weight": DAY_FLAGS,
-                                    "intensity": (*DAY_FLAGS, "--sport"), "activity": ()}
+                                    "intensity": (*DAY_FLAGS, "--sport"), "activity": (), "power": DAY_FLAGS}
 #: Day-range defaults (past, ahead) for kinds keyed by days.
 DAY_DEFAULTS: dict[str, tuple[int, int]] = {"plan": (14, 14), "recovery": (90, 0), "sleep": (90, 0), "weight": (90, 0),
-                                       "intensity": (56, 14)}
+                                       "intensity": (56, 14), "power": (112, 0)}
 
 
 def _check(kind: str, item_id: str | None, given: dict[str, Any]) -> int | None:
@@ -44,7 +44,7 @@ def _check(kind: str, item_id: str | None, given: dict[str, Any]) -> int | None:
     return activity_id
 
 
-def chart(kind: str = typer.Argument(..., metavar="KIND", help="volume, plan, recovery, sleep, weight, intensity, activity."),
+def chart(kind: str = typer.Argument(..., metavar="KIND", help="volume, plan, recovery, sleep, weight, intensity, activity, power."),
           item_id: str | None = typer.Argument(None, metavar="[ID]", help="Activity id (activity charts only)."),
           weeks: int | None = typer.Option(None, "--weeks", help="volume: whole weeks back (default 16)."),
           weeks_ahead: int | None = typer.Option(None, "--weeks-ahead",
@@ -54,10 +54,10 @@ def chart(kind: str = typer.Argument(..., metavar="KIND", help="volume, plan, re
           past: int | None = typer.Option(None, "--past", help="Day-ranged kinds: days before today."),
           ahead: int | None = typer.Option(None, "--ahead", help="Day-ranged kinds: days after today."),
           metric: str | None = typer.Option(None, "--metric", help="volume: km, elev or hours (default km)."),
-          sport: str | None = typer.Option(None, "--sport", help="volume, intensity: running (default) or all. intensity default range: whole weeks."),
+          sport: str | None = typer.Option(None, "--sport", help="volume, intensity: running (default), cycling or all. intensity default range: whole weeks."),
           out: str | None = typer.Option(None, "--out", help="PNG path; default $PACE_HOME/charts/<name>.png."),
           no_cache: bool = NO_CACHE_OPT) -> None:
-    """Render a PNG chart (volume, plan, recovery, sleep, weight, intensity, activity); data.path is the file, data.summary the numbers it shows."""
+    """Render a PNG chart (volume, plan, recovery, sleep, weight, intensity, activity, power); data.path is the file, data.summary the numbers it shows."""
     async def work() -> Result:
         given = {"--weeks": weeks, "--weeks-ahead": weeks_ahead, "--from": from_, "--to": to, "--past": past,
                  "--ahead": ahead, "--metric": metric, "--sport": sport}

@@ -79,7 +79,7 @@ def test_default_names_differ_per_metric(api, tmp_path) -> None:
     ["volume", "--past", "3"],
     ["volume", "5"],
     ["volume", "--metric", "pace"],
-    ["volume", "--sport", "cycling"],
+    ["volume", "--sport", "golf"],
     ["volume", "--weeks", "0"],
     ["plan", "--from", "2026-11-20", "--to", "2026-11-10"],
 ])
@@ -159,7 +159,7 @@ def test_intensity_chart_default_range(api) -> None:
     assert doc["data"]["range"] == {"from": (today - timedelta(days=10)).isoformat(),
                                     "to": (today + timedelta(days=3)).isoformat()}
     assert doc["data"]["summary"]["sport"] == "running"
-    code, doc = _run("intensity", "--sport", "cycling")
+    code, doc = _run("intensity", "--sport", "golf")
     assert code == 2
 
 
@@ -203,3 +203,29 @@ def test_id_rejected_for_other_kinds(api, kind) -> None:
 def test_negative_past_ahead_is_bad_args(api, args) -> None:
     code, doc = _run(*args)
     assert code == 2 and doc["error"]["code"] == "bad_args" and api == []
+
+
+def test_power_and_cycling_intensity_charts(monkeypatch, tmp_path) -> None:
+    today = date.today()
+    calls = []
+
+    async def safe_call(method, *args, **kwargs):
+        calls.append(method)
+        assert method == "get_activities_by_date"
+        return True, [{"activityId": 5, "startTimeLocal": f"{today.isoformat()} 07:00:00", "activityType": {"typeKey": "road_biking"},
+                       "duration": 3600, "avgPower": 200.0, "maxAvgPower_300": 300.0, "hrTimeInZone_1": 3600},
+                      {"activityId": 6, "startTimeLocal": f"{today.isoformat()} 17:00:00", "activityType": {"typeKey": "running"},
+                       "duration": 1800, "avgPower": 320.0, "maxAvgPower_300": 400.0}], None
+
+    monkeypatch.setattr("pace.commands._helpers.safe_call", safe_call)
+    code, doc = _run("power", "--out", str(tmp_path / "p.png"))
+    assert code == 0 and doc["data"]["kind"] == "power"
+    assert doc["data"]["range"] == {"from": (today - timedelta(days=112)).isoformat(), "to": today.isoformat()}
+    assert doc["data"]["summary"]["rides"] == 1 and doc["data"]["summary"]["cp_w"] is None      # the run's power is left out
+    assert doc["data"]["summary"]["curve"] == [{"duration_s": 300, "power_w": 300, "activity_id": 5, "date": today.isoformat()}]
+    assert _run("power", "--sport", "cycling")[0] == 2
+    code, doc = _run("intensity", "--sport", "cycling")
+    assert code == 0 and doc["data"]["summary"]["measure"] == "hr" and doc["data"]["path"].split("/")[-1].startswith("intensity-cycling-")
+    assert sum(w["zones_s"][0] for w in doc["data"]["summary"]["weeks"]) == 3600 and set(calls) == {"get_activities_by_date"}
+    code, doc = _run("volume", "--sport", "cycling", "--weeks", "1")
+    assert code == 0 and "volume-km-cycling-" in doc["data"]["path"]

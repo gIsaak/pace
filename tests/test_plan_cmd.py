@@ -199,3 +199,32 @@ def test_status_survives_one_failed_effort_fetch(status_api, monkeypatch) -> Non
     status_api["rows"] = [_row(10, today), _row(11, today)]
     un = {u["activity_id"]: u for u in _run("status", "--past", "0", "--ahead", "0")["data"]["days"][0]["unplanned"]}
     assert (un[10]["rpe"], un[10]["feel"]) == (None, None) and un[11]["rpe"] is not None
+
+
+def test_status_adds_power_bands_for_rides_with_power(monkeypatch) -> None:
+    from pace import cyclingzones as cz
+    today = date.today()
+    calls = []
+    ride = {"activityId": 20, "startTimeLocal": f"{today.isoformat()} 08:00:00", "activityType": {"typeKey": "road_biking"},
+            "duration": 900.0, "elapsedDuration": 900.0, "distance": 8000.0, "avgPower": 200.0}
+
+    async def safe_call(method, *args, **kwargs):
+        calls.append(method)
+        if method == "get_activities_by_date":
+            return True, [ride, {**ride, "activityId": 21, "activityType": {"typeKey": "running"}, "avgPower": None}], None
+        rows = [{"metrics": [1_700_000_000_000 + t * 1000, 150 if t < 600 else 300]} for t in range(900)]
+        return True, {"metricDescriptors": [{"key": "directTimestamp", "metricsIndex": 0}, {"key": "directPower", "metricsIndex": 1}],
+                      "activityDetailMetrics": rows}, None
+
+    monkeypatch.setattr("pace.commands._helpers.safe_call", safe_call)
+    un = _run("status", "--past", "0", "--ahead", "0", "--no-effort")["data"]["days"][0]["unplanned"]
+    assert [u["power_bands_s"] for u in un] == [None, None] and calls == ["get_activities_by_date"]   # no thresholds yet
+    with cz.transaction() as data:
+        cz.add_record(data, {"date": today.isoformat(), "source": "lab", "lt1": {"hr": None, "power_w": 178},
+                             "lt2": {"hr": None, "power_w": 254}}, today=today)
+    un = {u["activity_id"]: u for u in _run("status", "--past", "0", "--ahead", "0", "--no-effort")["data"]["days"][0]["unplanned"]}
+    assert un[20]["power_bands_s"] == {"below_lt1": 600, "lt1_cp": 0, "above_cp": 300} and un[21]["power_bands_s"] is None
+    assert calls.count("get_activity_details") == 1
+    calls.clear()
+    un = _run("status", "--past", "0", "--ahead", "0", "--no-effort", "--no-bands")["data"]["days"][0]["unplanned"]
+    assert un[0]["power_bands_s"] is None and "get_activity_details" not in calls

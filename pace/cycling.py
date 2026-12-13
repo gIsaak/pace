@@ -50,6 +50,9 @@ POWER_GAPS = (25, 45)              # W: the same limits on the power bounds (pac
 # --- section 5a: C3 ---
 LT1_FRACTION = 0.70
 
+# --- section 11: three-zone time ---
+BAND_KEYS = ("below_lt1", "lt1_cp", "above_cp")
+
 
 # --- samples and blocks (section 1) ---
 
@@ -116,6 +119,7 @@ class _Block:
 
     def __init__(self, t0: int, power: list, hr: list, temp: list):
         self.t0, self.n = t0, len(power)
+        self.watts = power
         self.p_sum = _prefix(power, lambda x: x or 0.0)
         self.p_bad = _prefix(power, lambda x: x is None)
         self.p_zero = _prefix(power, lambda x: x == 0)
@@ -174,6 +178,30 @@ def blocks(table: list[dict]) -> list[_Block]:
             temp.append(_lerp(a.get("temp"), b.get("temp"), f))
         out.append(_Block(first, power, hr, temp))
     return out
+
+
+def power_bands(table: list[dict], lt1_w: float, cp_w: float) -> dict[str, int] | None:
+    """Three-zone time by power (methods doc 11): seconds below LT1, from LT1 to below CP and at or above CP, on
+    the 1 s grid of `blocks` (pauses left out, coasting at 0 W counted, a second without power not counted).
+    None when the ride has no power sample."""
+    out = dict.fromkeys(BAND_KEYS, 0)
+    seen = False
+    for blk in blocks(table):
+        for p in blk.watts:
+            if p is None:
+                continue
+            seen = True
+            out["below_lt1" if p < lt1_w else "lt1_cp" if p < cp_w else "above_cp"] += 1
+    return out if seen else None
+
+
+def work_kj(row: dict) -> float | None:
+    """Mechanical work of a ride from its list row: average power x timer time, in kJ; None without power.
+    (Garmin's `totalWork` is in kcal and only on the activity itself.)"""
+    power, secs = row.get("avgPower"), row.get("duration")
+    if not is_power_ride(row) or not isinstance(secs, (int, float)) or secs <= 0:
+        return None
+    return power * secs / 1000
 
 
 def _best_window(blks: list[_Block], seconds: int) -> tuple[float, int] | None:

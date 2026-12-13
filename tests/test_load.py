@@ -142,3 +142,26 @@ def test_default_range() -> None:
 
 def test_today_is_reported() -> None:
     assert agg([], [], date(2026, 11, 9), date(2026, 11, 15))["today"] == "2026-11-18"
+
+
+def ride(aid, day, power=200.0, secs=3600, km=30.0):
+    return {**act(day, km=km, secs=secs, type_="road_biking"), "activityId": aid, "avgPower": power}
+
+
+def test_cycling_adds_work_and_three_zone_power_time() -> None:
+    acts = [ride(1, "2026-11-10"), ride(2, "2026-11-12", power=None), ride(3, "2026-11-17", power=250.0, secs=1800),
+            ride(4, "2026-11-18"), act("2026-11-11")]
+    bands = {"thresholds": {"lt1_w": 178, "cp_w": 254},
+             "bands": {1: {"below_lt1": 3000, "lt1_cp": 500, "above_cp": 100}, 3: {"below_lt1": 600, "lt1_cp": 600, "above_cp": 600}},
+             "missing": [4]}
+    res = load.aggregate(acts, [], start=date(2026, 11, 9), end=date(2026, 11, 22), today=TODAY, sport="cycling", bands=bands)
+    w1, w2 = res["weeks"]
+    assert w1["actual"] == {"km": 60.0, "elev_m": 0.0, "hours": 2.0, "kj": 720}      # the ride without power adds no kJ
+    assert w1["power_bands_s"] == {"below_lt1": 3000, "lt1_cp": 500, "above_cp": 100} and w1["power_bands_missing"] == 0
+    assert w2["actual"]["kj"] == 450 + 720 and w2["power_bands_missing"] == 1
+    assert w2["power_bands_s"] == {"below_lt1": 600, "lt1_cp": 600, "above_cp": 600}
+    assert res["power_thresholds"] == {"lt1_w": 178, "cp_w": 254} and by_day(res)["2026-11-10"]["actual"]["kj"] == 720
+    plain = load.aggregate(acts, [], start=date(2026, 11, 9), end=date(2026, 11, 22), today=TODAY, sport="cycling")
+    assert "power_bands_s" not in plain["weeks"][0] and "power_thresholds" not in plain
+    assert load.aggregate(acts, [], start=date(2026, 11, 9), end=date(2026, 11, 15), today=TODAY, sport="all")["weeks"][0]["actual"]["kj"] == 720
+    assert "kj" not in agg(acts, [], date(2026, 11, 9), date(2026, 11, 15))["weeks"][0]["actual"]

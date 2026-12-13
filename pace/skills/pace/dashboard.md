@@ -6,6 +6,8 @@ Each dataset of the artifact (`datasets/<id>`) points at the same uploaded bundl
 A section loader is `({answer}) => answer.datasets["<id>"].rows` (brackets, since an id may contain `-`); throw an `Error` when the section is missing, which fails that source only.
 A loader may use nothing from outside itself, since readers see its code.
 Dataset `load` keeps its calcs `weeks`, `days`, `thisweek` and `nextsession` and the page filters `metric` (`km`, `elev_m`, `hours`) and `sport` (`running`, `all`).
+The `load` rows also come for sport `cycling`, and week rows carry `actual_kj` (ride work, null for running); the `activities` section carries `avg_power_w`, `norm_power_w` and `cadence_rpm`, null for an activity without them.
+A page made before these existed ignores them: offer `cycling` in the sport filter, kJ, or the power and cadence columns only as a Change a view request.
 The bundle file is the `path` in the `pace export` result; never build its path from `PACE_HOME`, which is usually unset.
 
 ## Create

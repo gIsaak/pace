@@ -115,6 +115,7 @@ pace zones analyze <activity-id> --sport cycling --test cp --save
 pace zones push --dry-run
 pace zones push --sport cycling --dry-run     # HR floors into the CYCLING entry, CP as FTP with the power floors
 pace load --weeks 8 --weeks-ahead 4
+pace load --sport cycling --weeks 8          # hours, kJ and time below LT1, LT1 to CP, above CP
 pace export
 pace requests apply requests.json --dry-run
 pace chart volume --metric hours
@@ -124,6 +125,8 @@ pace chart sleep --past 14
 pace chart weight --past 60
 pace chart intensity --past 56 --ahead 14
 pace chart activity <activity-id>
+pace chart intensity --sport cycling
+pace chart power                             # best power by duration with the critical-power model
 pace wellness sleep-range --days 14
 pace workout calendar --ahead 14
 ```
