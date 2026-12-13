@@ -110,6 +110,8 @@ pace zones analyze <activity-id> --test drift
 pace zones analyze <activity-id> --test race --laps 3-3 --save
 pace zones add --source lab --lt1-hr 140 --lt2-hr 165 --lt2-pace 4:10
 pace zones accept <record-id> --only lt2
+pace zones estimate --sport cycling          # critical power, HR-power line, drift (rides with power)
+pace zones analyze <activity-id> --sport cycling --test cp --save
 pace zones push --dry-run
 pace load --weeks 8 --weeks-ahead 4
 pace export

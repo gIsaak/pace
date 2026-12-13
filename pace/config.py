@@ -34,6 +34,8 @@ class PaceConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     cache_ttl_overrides: dict[str, int] = {}
+    #: Default of `--sport` on `pace zones`, `pace load` and the charts: running or cycling.
+    sport: str = "running"
 
 
 @cache

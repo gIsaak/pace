@@ -80,15 +80,18 @@ Which rides are examined, without missing a best effort: MMP falls as the window
 ```
 for T, key in ((180, maxAvgPower_120), (420, maxAvgPower_300), (720, maxAvgPower_600)):
     order the rides by key, highest first; best = none
-    for each ride in that order: stop when key(ride) <= best
+    for each ride in that order: stop when 1.02 * key(ride) <= best
         examine the ride (one details call, cached); best = max(best, its P_T)
 ```
+The 2 % slack is there because Garmin's curve read up to about 1 % under the power computed from the samples (seen live 2026-12-13); on the same rides the 300 and 600 s powers from the samples equalled Garmin's.
 The three loops share the examined rides; the call cap of section 12 can end them early, and the estimate is then `partial`.
 Declared efforts: a stored effort (section 8, a CP-test effort or a race effort) inside the window is a point `(duration, mean power)` the rider declared maximal.
 A stored effort of 120-900 s joins the fit as its own point, and its ride gives no windows (as in the running doc, section 3).
 Lower bound: the fit is flagged `lower_bound` unless at least 3 points of 120-900 s, the shortest at most 300 s and the longest at least 600 s, are declared efforts (section 2: files without deliberate maximal efforts underestimate).
+With such a set the fit uses the declared efforts alone (training windows below the model would pull it down), and a training window above the fitted curve is reported as `exceeded`: the rider beat the model and a new test is due.
+Otherwise the fit uses the three windows plus any declared efforts.
 Validity gates (pace heuristic):
-- reject the fit if W' is outside 3,000..50,000 J or CP is not below P_720;
+- reject the fit if W' is outside 3,000..50,000 J or CP is not below the power of the longest point;
 - confidence medium only when the fit is not a `lower_bound`; otherwise low;
 - never high: a field CP has a standard error of about 5 %.
 W' is reported in kJ with one decimal and flagged `rough` always.
@@ -101,6 +104,7 @@ Protocol: no test; steady segments from the examined rides give the rider's subm
 ```
 segments: non-overlapping 360 s windows, each starting at t >= 600 s and ending at t <= 3600 s, pause-free
 steady:   mean power of each 60 s sub-window within +/-10% of the window mean; zero-power samples <= 5% of the window
+          (on/off intervals of 30 s or less pass this check; HR responds too slowly to follow them)
 p_i  = window mean power (W)
 hr_i = mean HR over the last 240 s of the window
 fit hr = a + b * p by ordinary least squares
@@ -124,8 +128,9 @@ candidate ride: power ride with usable HR (section 1), 60-300 min, in the last 1
                 not starting within 24 h after the start of a race or of a ride or run with
                 list-row aerobicTrainingEffect >= 4.0 or trainingStressScore >= 150 (pace heuristic; list rows only)
 for each start s = 900, 960, ... s:
-    extend the segment in 60 s steps while all hold:
-      pause-free; mean power of each 300 s sub-window within +/-10% of the segment mean;
+    extend the segment in 300 s steps while all hold:
+      pause-free; mean power of each 300 s sub-window within +/-10% of the segment mean,
+      and of each 60 s sub-window within +/-15% (intervals that a 300 s mean averages out);
       zero-power samples <= 10% of each 300 s sub-window; length <= 5400 s
 keep the longest segment (tie: earliest); need length >= 2700 s; recheck the +/-10% rule on the final mean
 reject if mean temperature >= 24 C, only when the samples carry directAirTemperature
@@ -134,7 +139,8 @@ h = R(mean HR of H1); p = R(mean power of H1); label = "below" if drift <= 5.0 e
 ```
 The training-load rule uses both list fields because a bike computer sends no `aerobicTrainingEffect` (Task 0, step 1).
 Bounds, estimate and confidence on HR: exactly the combination of the running doc, section 7, on the rows `(h, label)`.
-LT1 power: the same combination on the rows `(p, label)` in watts, with gap limits 25 W for medium and 45 W for low (pace heuristic); when it gives no estimate and C2 exists, LT1 power = R(p(LT1 HR)).
+LT1 power: the same combination on the rows `(p, label)` in watts, with gap limits 25 W for medium and 45 W for low (pace heuristic).
+When only one of the two gives an estimate and C2 exists, the other is read off the C2 line at it; C5 gives an estimate when either does, with confidence medium only when every set of bounds that gave one is medium.
 A virtual ride is a candidate like any other and its row carries `env: "indoor"`; a trainer holds power constant, which suits the method, but heat builds up indoors and can turn a "below" ride into an "above" one, so the coach is told how many rows are indoor.
 Evidence grade: weak/expert opinion (the measure is supported as a durability marker, section 2; its use as an LT1 bound is not validated).
 
@@ -184,7 +190,8 @@ Evidence grade: weak/expert opinion.
 
 CF2, CP test (Karsten et al. 2015; Leo et al. 2022): three maximal efforts of 3, 7 and 12 min (180, 420, 720 s), each ridden as a lap, on one day with at least 30 min of easy riding between them (longest first), or on separate days.
 ```
-each effort: lap of 120-900 s; mean power over the lap; rejected with a pause inside it
+each effort: the lap within 15% of 180, 420 or 720 s with the highest mean power (so a warm-up lap of similar
+             length does not count); a lap with a pause inside it is not an effort
 fit as in section 3 on the efforts of the test (>= 3, shortest <= 300 s, longest >= 600 s)
 LT2 power = R(CP); W' flagged rough (30 min between efforts is valid for CP, not for W', section 2)
 LT2 HR = C2's hr(CP) when a C2 line is stored with the current records or found by the last estimate; else null
@@ -199,7 +206,7 @@ CR, race or time-trial effort (`--test race`): one all-out effort chosen by lap 
 1200-3600 s:  record "tt": LT2 HR = R(mean HR of the last 1200 s), flagged as a time-trial HR;
               LT2 power is not set from it; the result reports mean power, 0.95 x the best 1200 s power
               ("FTP by the 20-minute rule") and the current CP for comparison
-> 3600 s:     check only
+else:         check only (900-1200 s is neither: too long for a point of the fit, too short for the HR)
 ```
 A long time trial gives an HR and no threshold power because FTP is not the heavy-severe boundary (section 2), while the HR of a hard steady effort is the one HR measure taken at the real effort (Carey et al. 2009).
 Evidence grade: moderate for CF2 power; weak for the time-trial HR.
@@ -208,7 +215,8 @@ Evidence grade: moderate for CF2 power; weak for the time-trial HR.
 
 - DFA alpha1 (H4, F3): individual errors up to about 40 bpm on the bike, and virtual-ride files carry no RR (Task 0); bike-computer files do, so it can be added.
 - Ramp tests (75 % of the best minute) and the 3-min all-out test: no validation, or a known overestimate (section 2).
-- FTP as a threshold, a fraction of FTP as LT1, %HRmax zones, Coggan's %FTP zones, running thresholds on the bike: section 2.
+- FTP from a 20-minute test as the threshold or as the anchor of the power zones, a fraction of FTP as LT1, %HRmax zones, running thresholds on the bike: section 2.
+  Coggan's percentages are used for the seven power floors, on CP (section 11).
 - W' balance during a ride.
 
 ## 10. Lab tests
@@ -220,31 +228,31 @@ As in the running doc, section 10, with power in place of pace: a lab record hol
 Inputs: the current LT1 record (HR, power) and the current LT2 record (HR, power, CP, W'), which may be different records.
 Three zones: Z1 below LT1, Z2 from LT1 to below LT2, Z3 at or above LT2, by power first and by HR second (section 2).
 Five Garmin HR floors: rule `lt-5z-v1` of the running doc (14.5) on the cycling LT1 HR, LT2 HR and cycling max HR.
-Seven Garmin power floors, rule `cp-7z-v1`:
+Seven Garmin power floors, rule `coggan-7z-v1`: Coggan's power levels with FTP set to CP.
 ```
-zone1Floor = 0
-zone2Floor = R(0.75 * LT1)                 # convention: splits the moderate domain
-zone3Floor = LT1                           # moderate-heavy boundary
-zone4Floor = R((LT1 + CP) / 2)             # convention: splits the heavy domain
-zone5Floor = CP                            # heavy-severe boundary
-zone6Floor = R(CP + W' / 720)              # power for a 12-minute maximal effort
-zone7Floor = R(CP + W' / 180)              # power for a 3-minute maximal effort
-             without W' (a lab record): zone6Floor = R(1.10 * CP), zone7Floor = R(1.30 * CP)
-functionalThresholdPower = CP              # what Garmin calls FTP is set to pace's LT2 power
+functionalThresholdPower = FTP = R(CP)     # what Garmin calls FTP is set to pace's LT2 power
+zone1Floor = 0                             # level 1, active recovery
+zone2Floor = R(0.55 * FTP)                 # level 2, endurance
+zone3Floor = R(0.75 * FTP)                 # level 3, tempo
+zone4Floor = R(0.90 * FTP)                 # level 4, lactate threshold
+zone5Floor = R(1.05 * FTP)                 # level 5, VO2max
+zone6Floor = R(1.20 * FTP)                 # level 6, anaerobic capacity
+zone7Floor = R(1.50 * FTP)                 # level 7, neuromuscular power
 ```
-Garmin's power zones sum to the three-zone model as 1+2 | 3+4 | 5+6+7.
-The count of seven is Garmin's (its power-zone setting has seven floors, filled by default with Coggan's levels at 55, 75, 90, 105, 120 and 150 % of FTP).
-`cp-7z-v1` is not Coggan's model: Coggan's level 4 (90-105 %) straddles the threshold, so its seconds cannot be split into heavy and severe, while here the threshold is a floor.
-Only zone3Floor and zone5Floor carry physiological meaning; the other floors are conventions (weak/expert opinion), and zones 6 and 7 inherit the roughness of W'.
+The floors are the ones Garmin fills in by default from its FTP (Task 0), and what most training platforms derive from an FTP, so entering pace's CP as the FTP elsewhere gives the same zones.
+Chosen by the user (2026-12-13) over a rule with LT1 and CP as floors, for that compatibility.
+The levels are a convention on a performance number, not measured boundaries (Coggan defines them on FTP, about one-hour power; pace anchors them on CP, section 2).
+The floors need CP only: LT1 power, W' and the HR-power line do not enter.
+The three-zone model does not map onto these floors: LT1 (about 0.70 x CP by C3) falls inside level 2 and CP inside level 4, so time below LT1, from LT1 to CP and at or above CP is counted from the power samples (section 1) against the current LT1 power and CP, never summed from zone seconds.
 Validation: floors strictly increasing; otherwise no power floors and no push.
-HR floors need LT1 and LT2 HR; power floors need LT1 and LT2 power; each set is derived and pushed on its own.
+HR floors need LT1 and LT2 HR; power floors need LT2 power (CP); each set is derived and pushed on its own.
 Setting Garmin's FTP to CP changes Garmin's TSS and intensity factor for later rides (they are computed against it), and a push stamps the FTP with the day of the push even when the value is unchanged (Task 0, step 8).
-Worked example (unit test): LT1 = 190 W, CP = 257 W, W' = 13,515 J -> floors 0, 143, 190, 224, 257, 276, 332.
+Worked example (unit test): CP = 256.56 W -> FTP 257, floors 0, 141, 193, 231, 270, 308, 386.
 
 ## 12. Ride selection and the call budget
 
 One list read gives every ride of the window; `get_activity` (sensors) and `get_activity_details` are one call each per examined ride, cached as for runs.
-Order of work under `--max-calls` (default 40): C1's rides by the loops of section 3; then C5's candidates, longest first; C2 uses the rides already examined and, if it has fewer than 8 segments, further power rides of 45 min or more, newest first.
+Order of work under `--max-calls` (default 40): C1's rides by the loops of section 3 (on 2 x `--weeks` when the first window gives no fit); then C5's candidates, longest first, at most 8; C2 uses the rides already examined and, if it still fails, up to 6 further power rides of 45 min or more with HR, newest first (pace heuristic: the counts bound the calls).
 C1 needs no sensor check (no HR); C2 and C5 do.
 When the cap ends the work early the estimate is `partial`, as in the running doc.
 

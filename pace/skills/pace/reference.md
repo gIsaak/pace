@@ -6,6 +6,7 @@ Keyed: `date` takes `--from/--to/--days` (`plan status` and `workout calendar` t
 `--every N` on a per-day date-keyed read samples one day every N days.
 `pace training race-predictions` takes `--from/--to/--days` for one call over a range (latest prediction without them).
 `pace load --rows` returns the dashboard rows as data.
+Every zones command but `pace zones push` takes `--sport running|cycling` (default: `sport` in `config.toml`, else running); the two sports keep separate records, and cycling thresholds are HR and power.
 Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (diary, plan, zones files); see `## Writes` in SKILL.md.
 
 ## Command map
@@ -100,8 +101,8 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | workout | `pace workout schedule` | id+date | (G) Put a saved workout on a calendar day. |
 | workout | `pace workout delete` | id | (G) Delete a saved workout. |
 | zones | `pace zones show` | none | What are the current LT1 and LT2, the zones, `in_sync` with the watch, and is anything `due`? |
-| zones | `pace zones estimate` | none | (L) What do my recent runs say about LT1 and LT2? `--save` stores the record. |
-| zones | `pace zones analyze` | id | (L) What did this field test (drift, time_trial, ramp) or race effort (race, `--laps A-B`) show? `--save` stores the record. |
+| zones | `pace zones estimate` | none | (L) What do my recent runs (or, with `--sport cycling`, rides with power) say about LT1 and LT2? `--save` stores the record. |
+| zones | `pace zones analyze` | id | (L) What did this field test (drift, time_trial, ramp; cycling: drift, cp) or race effort (race, `--laps A-B`) show? `--save` stores the record. |
 | zones | `pace zones test-workout` | none | Which workout DSL runs this field test? |
 | zones | `pace zones add` | none | (L) Record a threshold record (lab values as reported). |
 | zones | `pace zones accept` | none | (L) Make a record current (all thresholds, or `--only lt1` or `lt2`). |

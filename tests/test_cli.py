@@ -122,7 +122,7 @@ def test_config_show_and_path(tmp_path) -> None:
     from pace.config import load_config
     load_config.cache_clear()
     doc = json.loads(runner.invoke(app, ["config", "show"]).stdout)
-    assert doc["data"] == {"cache_ttl_overrides": {"wellness.sleep": 5}}
+    assert doc["data"] == {"cache_ttl_overrides": {"wellness.sleep": 5}, "sport": "running"}
     doc = json.loads(runner.invoke(app, ["config", "path"]).stdout)
     assert doc["data"]["path"].endswith("config.toml")
 
