@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -92,10 +93,11 @@ def _ends_budget(err: ApiError) -> bool:
 
 
 async def safe_call(
-    method_name: str, *args: Any, **kwargs: Any
+    fn: str | Callable[[Garmin], Any], /, *args: Any, **kwargs: Any
 ) -> tuple[bool, Any, ApiError | None]:
-    """Rate-limited async wrapper. Returns (success, result, error)."""
-    ok, result, err = await _call(method_name, *args, **kwargs)
+    """Rate-limited async wrapper. Returns (success, result, error). `fn` is a Garmin method
+    name, or a callable `fn(api, *args, **kwargs)` for raw calls the library has no method for."""
+    ok, result, err = await _call(fn, *args, **kwargs)
     budget = active_budget()
     if err is not None and budget is not None and _ends_budget(err):
         budget.stop(err.code)
@@ -103,7 +105,7 @@ async def safe_call(
 
 
 async def _call(
-    method_name: str, *args: Any, **kwargs: Any
+    fn: str | Callable[[Garmin], Any], /, *args: Any, **kwargs: Any
 ) -> tuple[bool, Any, ApiError | None]:
     budget = active_budget()
     try:
@@ -118,8 +120,11 @@ async def _call(
             except BudgetExhausted as exc:
                 return False, None, ApiError("deferred", f"Not sent: {exc.reason}")
         try:
-            method = getattr(get_api(), method_name)
-            result = await asyncio.to_thread(method, *args, **kwargs)
+            api = get_api()
+            if callable(fn):
+                result = await asyncio.to_thread(fn, api, *args, **kwargs)
+            else:
+                result = await asyncio.to_thread(getattr(api, fn), *args, **kwargs)
             return True, result, None
         except auth.TokenLoginError as err:
             # get_api() inside pace export: stored tokens missing or rejected, or the login failed.
@@ -141,7 +146,7 @@ async def _call(
             return False, None, ApiError("auth_required", f"Auth issue: {err}")
         except GarminConnectConnectionError as err:
             cause = err.__cause__
-            if method_name == "connectapi" and isinstance(cause, GarthHTTPError):
+            if fn == "connectapi" and isinstance(cause, GarthHTTPError):
                 # pace calls `connectapi` itself for writes (workout schedule/delete, activity
                 # effort) and for one read (`workout calendar`); a 400 there surfaces as `rejected`.
                 # The library wraps garth's error, which still carries Garmin's reason.

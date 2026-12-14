@@ -95,6 +95,8 @@ pace workout schedule <id> +1d
 pace log weight add 66.3
 pace log hydration 500
 pace activity effort <activity-id> --rpe 6 --feel strong
+pace activity upload ride.fit --dry-run
+pace activity upload ride.fit
 pace activity gear <activity-id>
 pace gear link <activity-id> <gear-uuid>
 pace gear unlink <activity-id> <gear-uuid>
