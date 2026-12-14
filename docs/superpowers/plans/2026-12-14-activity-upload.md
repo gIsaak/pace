@@ -79,7 +79,9 @@ Read-only parts, from the backfill files (`~/Downloads/strava_to_garmin`) and th
   `running` 1/17, `cycling` 2/17, `hiking` 3/17, `other` 4/17, `trail_running` 6/1, `walking` 9/17, `indoor_cycling` 25/2, `virtual_ride` 152/2.
 - Step 7: Strava's GPX `trk/type` values are Garmin type keys already: `running` (17 files), `trail_running` (63), `cycling` (1); all times end in `Z`.
   `GPX_TYPES` = `{"running": "running", "trail_running": "trail_running", "cycling": "cycling", "walking": "walking", "hiking": "hiking"}`.
-- Steps 1 (library upload), 2 to 5 and 8: live writes, pending the user's go-ahead.
+- Step 2 (library, user's yes): re-uploading the 2026-12-13 MyWhoosh FIT (on Garmin as 25391613203) gives HTTP 409 with body `{"detailedImportResult": {"uploadId": "", ..., "successes": [], "failures": [{"internalId": 25391613203, "externalId": "1166115820", "messages": [{"code": 202, "content": "Duplicate Activity."}]}]}}`; nothing was created.
+- Steps 1 (a new upload through the library), 3 to 5 and 8: not run (the user chose the 409 probe only).
+  Task 4 builds the success path, the `PUT` retries and the toggle as designed (id from `successes[].internalId`, else the list lookup; 404 retries; toggle only while the flag is true, checked by a second read), and Task 6 verifies them live.
 
 ### Task 1: `safe_call` takes a callable
 
