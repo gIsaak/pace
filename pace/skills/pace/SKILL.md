@@ -187,6 +187,7 @@ Refresh the dashboard once after a batch of plan edits, not after each edit.
 
 Read the thresholds section of `coaching.md` first.
 `pace zones show` gives the current LT1 and LT2 records, derived zones, `in_sync` (pace's floors equal the watch's), `due` and `expired`.
+`pace training lactate-threshold` gives the running lactate threshold the watch detected (HR and pace; running FTP for information only): read it alongside `pace zones show` and show it next to the LT2 records and estimates, labelled as Garmin's estimate of unknown method, never as one of pace's records and never compared with one as if it shared a method; `pace training lactate-threshold --from <last check-in date>` shows whether it changed since, so say so when it did (its first row can be the value already in effect); when every value is null or it fails with `endpoint_unavailable`, the watch has no lactate threshold: leave it out without comment.
 When an estimate is due: `pace zones estimate --save` (10-minute timeout), then show the candidate next to the current values and ask whether to accept it.
 If the result has `save_refused` or a non-empty `deferred` (a partial estimate), say so and what it means, and do not offer to accept it.
 A field test is due per threshold: plan it with the user; `pace zones test-workout drift|time_trial|ramp` returns the workout DSL; put `data.workout` in a session (`pace plan add -`, or `pace plan set ID --workout -` with the DSL on stdin) and push it on yes.

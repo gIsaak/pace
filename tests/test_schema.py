@@ -221,6 +221,8 @@ def test_every_and_span_flags_in_schema() -> None:
     assert "--every" in cmds["wellness sleep"]["flags"] and "--every" in cmds["training fitness-age"]["flags"]
     rp = cmds["training race-predictions"]
     assert rp["keyed"] == "date" and {"--from", "--to", "--days"} <= set(rp["flags"]) and "--every" not in rp["flags"]
+    lt = cmds["training lactate-threshold"]
+    assert lt["keyed"] == "date" and set(lt["flags"]) == {"--from", "--to", "--days", "--raw", "--no-cache"}
     assert "--rows" in cmds["load"]["flags"]
 
 
