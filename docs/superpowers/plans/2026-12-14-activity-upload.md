@@ -239,3 +239,11 @@ Depends on Task 0 steps 1 to 6 (response shapes, 404 window, toggle semantics, t
 - [ ] **Step 1:** `pace activity upload <MyWhoosh FIT> --dry-run` on a ride not yet on Garmin (or Task 0 step 1's ride, which must come back `would: skip`); then the real upload on the user's yes; then the same command again -> `noop`.
 - [ ] **Step 2:** One GPX with `--type running`: type, name and elevation right on Garmin; `pace activity show` and `pace plan status` see it.
 - [ ] **Step 3:** Record results here and tick the spec's Task 0 items; open a PR to `gIsaak/pace` `master` when the user asks.
+
+### Task 6 results (controller, 2026-12-14)
+
+- Step 1, with the user's yes, on a FIT not yet on Garmin (`2026-04-19_Ride_18175777781.fit`, a Forerunner 55 ride held back from the backfill): the dry run said `would: upload`; the upload returned `action: "create"`, `id: 25397345801`, no warnings, and dropped the cached activity lists; Garmin shows "Vittorio Veneto Cycling", `cycling`, 72.5 km, 1236 m.
+  Running it again returned `action: "noop"`, `duplicate_by: "overlap"`, `duplicate_of: 25397345801`.
+  Dry runs on the 2026-12-13 MyWhoosh FIT and a backfill GPX both said `would: skip` with the right Garmin ids.
+- Step 2 (GPX name, type and elevation) not run: no GPX that is not on Garmin yet; the GPX steps are covered by tests only.
+
