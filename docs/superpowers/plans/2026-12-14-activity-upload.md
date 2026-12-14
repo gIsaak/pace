@@ -68,6 +68,19 @@ Record the answers in a "Task 0 results" section of this plan before Task 2 star
 - [ ] **Step 8: Echo**: with the Strava "Activities" permission on in Garmin Connect, step 1's ride does not show up on Strava a second time within a day.
   If it does, stop here: the user picks a fix before Task 1 (spec, Decisions, 3).
 
+### Task 0 results (controller, 2026-12-14)
+
+Read-only parts, from the backfill files (`~/Downloads/strava_to_garmin`) and the account:
+
+- Step 1 (local and read side): the 3 MyWhoosh FITs (Strava "Export Original") have `file_id.manufacturer` `mywhoosh`, `session` `sport` `cycling`, `sub_sport` `virtual_activity`, and a valid checksum under `CrcCheck.RAISE`.
+  Imported through the web page they landed as `virtual_ride`, `metadataDTO.elevationCorrected` false, `manufacturer` `MYWHOOSH`, with `directPower`, `directBikeCadence`, `directHeartRate` in the details.
+  So FIT uploads need neither the type `PUT` nor the elevation step (Task 4, steps 6 and 7: the FIT branches stay off), pending the library upload below.
+- Step 6: `get_activity_types()` returns a list (156 entries), each with `typeId`, `typeKey`, `parentTypeId` (also `isHidden`, `restricted`, `trimmable`, `usesConnectedGps`).
+  `running` 1/17, `cycling` 2/17, `hiking` 3/17, `other` 4/17, `trail_running` 6/1, `walking` 9/17, `indoor_cycling` 25/2, `virtual_ride` 152/2.
+- Step 7: Strava's GPX `trk/type` values are Garmin type keys already: `running` (17 files), `trail_running` (63), `cycling` (1); all times end in `Z`.
+  `GPX_TYPES` = `{"running": "running", "trail_running": "trail_running", "cycling": "cycling", "walking": "walking", "hiking": "hiking"}`.
+- Steps 1 (library upload), 2 to 5 and 8: live writes, pending the user's go-ahead.
+
 ### Task 1: `safe_call` takes a callable
 
 **Files:**
