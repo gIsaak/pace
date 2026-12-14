@@ -350,7 +350,9 @@ REPO = "https://github.com/gIsaak/pace/blob/master/"
 
 def test_skills_hold_no_athlete_facts():
     for f in sorted((ROOT / "pace" / "skills").rglob("*.md")):
-        hits = [ln for ln in f.read_text().splitlines() if ATHLETE_FACTS.search(ln)]
+        # A source line may name a device in a study title or a manual URL; that is a citation, not an athlete fact.
+        hits = [ln for ln in f.read_text().splitlines()
+                if ATHLETE_FACTS.search(ln) and not (ln.startswith("- ") and "https://" in ln)]
         assert not hits, (f.name, hits)
 
 

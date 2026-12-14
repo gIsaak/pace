@@ -192,6 +192,15 @@ Methods are not interchangeable: CS sits above lactate markers (MLSS, 4 mmol/L),
 On average LT1 falls at about 82 % of CS (group mean; individual scatter is unknown).
 Evidence: strong that %HRmax is unreliable and that CS marks heavy-severe; moderate for the 82 % fraction.
 
+### Garmin's lactate threshold (`pace training lactate-threshold`)
+
+The watch estimates a running lactate threshold (HR and pace) from its guided test or, with auto-detection, from steady hard runs, and asks the athlete to accept each new value; Garmin does not publish the algorithm.
+Garmin places it at about 10 km to half-marathon race pace and at the zone 4-5 boundary, so it is an LT2-type marker and is read against LT2, never LT1.
+Against blood-lactate tests with a chest strap, its HR is close on average (bias -3 to +6 bpm) but individual errors reach about 20 bpm, and its pace was off by 0.7-2 km/h in every study, in different directions; auto-detection and wrist HR are untested.
+pace never sets a zone from it and does not use its running FTP; it stands next to pace's records without being compared with them as one method.
+In practice: mention a change in it as a fitness signal; with no current LT2 record, use its HR and pace as a provisional anchor for threshold work until an estimate or field test exists; name a gap between it and pace's LT2, do not resolve it; a watch without the feature has none.
+Evidence: weak/expert opinion (three small studies, n 15-26, all with the guided test and a chest strap; Garmin's placement of it is vendor material).
+
 ### How pace estimates them (`pace zones estimate`)
 
 - LT2 pace from critical speed (H1): the best 3, 7 and 12-minute flat efforts in 8 weeks of training; CS from training agreed with CS from time trials in recreational runners; confidence never high (efforts are not proven maximal).
@@ -245,6 +254,12 @@ Sources:
 - Stoggl TL, Sperlich B. 2015. The training intensity distribution among well-trained and elite endurance athletes. Front Physiol 6:295. https://doi.org/10.3389/fphys.2015.00295 (full text)
 - Nuuttila OP, Nummela A, Korhonen E, Hakkinen K, Kyrolainen H. 2022. Individualized Endurance Training Based on Recovery and Training Status in Recreational Runners. Med Sci Sports Exerc 54(10):1690-1701. https://doi.org/10.1249/MSS.0000000000002968 (full text)
 - Londeree BR. 1997. Effect of training on lactate/ventilatory thresholds: a meta-analysis. Med Sci Sports Exerc 29(6):837-843. https://doi.org/10.1097/00005768-199706000-00016 (abstract)
+- Heiber M, Schittenhelm A, Schlie J, Beckert M, Graf P, Schmidt A. 2024. Garmin Fenix 7 Underestimates Performance at the Lactate Threshold in Comparison to Standardized Blood Lactate Field Test. Open Access J Sports Med 15:47-58. https://doi.org/10.2147/OAJSM.S444568 (full text)
+- Carrier B, Helm MM, Cruz K, Barrios B, Navalta JW. 2023. Validation of Aerobic Capacity (VO2max) and Lactate Threshold in Wearable Technology for Athletic Populations. Technologies 11(3):71. https://doi.org/10.3390/technologies11030071 (full text)
+- Lu C, Cui W, Zhu Z, Wu Y, Xing Q, Pan B, Shen Y. 2025. Validity of smartwatch-derived estimates of lactate threshold heart rate and pace compared to graded exercise testing. Front Physiol 16:1621996. https://doi.org/10.3389/fphys.2025.1621996 (full text)
+- Zeleznik Mezan L. 2025. Accuracy of wearables for determining the maximal oxygen uptake and lactate threshold: a qualitative systematic review. Front Sports Act Living 7:1707991. https://doi.org/10.3389/fspor.2025.1707991 (full text)
+- Garmin (vendor). Accessed 2026-12-14. Lactate Threshold, Garmin Technology. https://www.garmin.com/en-US/garmin-technology/running-science/physiological-measurements/lactate-threshold/ (full text)
+- Garmin (vendor). Accessed 2026-12-14. fenix 8 Series Owner's Manual: Lactate Threshold. https://www8.garmin.com/manuals-apac/webhelp/fenix8series/EN-SG/GUID-92CC4BE9-149F-441E-8D03-545A8D128928-6345.html (full text)
 
 ## Cycling thresholds: critical power and FTP
 
