@@ -141,3 +141,76 @@ def test_read_file_bad_args(tmp_path, make) -> None:
         upload.read_file(path)
     assert e.value.code == "bad_args"
     assert path.name in e.value.message
+
+
+# ---- duplicate rule ----
+
+def _file(sport: str = "running", start: datetime = datetime(2026, 12, 1, 7, 0, tzinfo=UTC),
+          elapsed_s: float = 3600) -> upload.FileInfo:
+    return upload.FileInfo(path=Path("x.fit"), fmt="fit", start=start, elapsed_s=elapsed_s,
+                           sport=sport, name=None, type_key=None)
+
+
+def _row(start: str = "2026-12-01 07:00:00", dur: float | None = 3600, type_key: str = "running",
+         **extra) -> dict:
+    row = {"activityId": 1, "startTimeGMT": start, "activityType": {"typeKey": type_key}, **extra}
+    if dur is not None:
+        row["elapsedDuration"] = dur
+    return row
+
+
+def test_dup_exact() -> None:
+    row = _row()
+    assert upload.is_duplicate(_file(), [row]) is row
+
+
+def test_dup_watch_started_late() -> None:
+    row = _row("2026-12-01 07:05:00", 3300)
+    assert upload.is_duplicate(_file(), [row]) is row
+
+
+def test_dup_half_exactly() -> None:
+    row = _row("2026-12-01 07:30:00", 3600)
+    assert upload.is_duplicate(_file(), [row]) is row
+
+
+def test_dup_under_half() -> None:
+    assert upload.is_duplicate(_file(), [_row("2026-12-01 07:30:01", 3600)]) is None
+
+
+def test_dup_touching() -> None:
+    assert upload.is_duplicate(_file(), [_row("2026-12-01 08:00:00", 3600)]) is None
+
+
+def test_dup_other_family() -> None:
+    assert upload.is_duplicate(_file(), [_row(type_key="road_biking")]) is None
+
+
+def test_dup_garmin_other_matches() -> None:
+    row = _row(type_key="other")
+    assert upload.is_duplicate(_file(), [row]) is row
+
+
+def test_dup_file_other_matches() -> None:
+    row = _row(type_key="cycling")
+    assert upload.is_duplicate(_file(sport="other"), [row]) is row
+
+
+def test_dup_duration_fallback() -> None:
+    row = _row(dur=None, duration=3600)
+    assert upload.is_duplicate(_file(), [row]) is row
+
+
+def test_dup_row_without_length_skipped() -> None:
+    assert upload.is_duplicate(_file(), [_row(dur=None)]) is None
+
+
+def test_garmin_span_is_utc() -> None:
+    start, length, fam = upload.garmin_span(_row("2026-12-01 07:00:00"))
+    assert start == datetime(2026, 12, 1, 7, 0, tzinfo=UTC)
+    assert (length, fam) == (3600, "running")
+
+
+def test_list_window_crosses_midnight() -> None:
+    info = _file(start=datetime(2026, 12, 1, 23, 30, tzinfo=UTC))
+    assert upload.list_window(info) == ("2026-11-30", "2026-12-03")

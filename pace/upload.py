@@ -6,7 +6,7 @@ Any file the upload cannot use is `bad_args`, named by file, before any Garmin c
 
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -116,3 +116,34 @@ def read_file(path: str | Path) -> FileInfo:
         raise PaceError("bad_args", f"{p.name}: activity is {elapsed:.0f} s long, Garmin needs at least "
                                     f"{MIN_ELAPSED_S} s")
     return FileInfo(p, fmt, start, elapsed, family(type_key), name, type_key)
+
+
+def garmin_span(row: dict) -> tuple[datetime, float, str] | None:
+    """A Garmin activity row -> (start as aware UTC, length in s, sport family); None without a start or a length."""
+    start, length = row.get("startTimeGMT"), row.get("elapsedDuration") or row.get("duration")
+    if not start or not length:
+        return None
+    return (datetime.strptime(start, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC), float(length),
+            family(row.get("activityType")))
+
+
+def is_duplicate(info: FileInfo, rows: list[dict]) -> dict | None:
+    """The first row overlapping the file by at least half of the shorter span, in the same family or either `other`."""
+    file_end = info.start.timestamp() + info.elapsed_s
+    for row in rows:
+        span = garmin_span(row)
+        if span is None:
+            continue
+        start, length, fam = span
+        if fam != info.sport and "other" not in (fam, info.sport):
+            continue
+        overlap = min(file_end, start.timestamp() + length) - max(info.start.timestamp(), start.timestamp())
+        if overlap > 0 and overlap >= min(info.elapsed_s, length) / 2:
+            return row
+    return None
+
+
+def list_window(info: FileInfo) -> tuple[str, str]:
+    """UTC dates from the day before the file's start to the day after its end, as `YYYY-MM-DD`."""
+    end = datetime.fromtimestamp(info.start.timestamp() + info.elapsed_s, UTC)
+    return (info.start - timedelta(days=1)).date().isoformat(), (end + timedelta(days=1)).date().isoformat()
