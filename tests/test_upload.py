@@ -214,6 +214,19 @@ def test_garmin_span_is_utc() -> None:
     assert (length, fam) == (3600, "running")
 
 
+@pytest.mark.parametrize("row", [
+    {"activityId": 1, "elapsedDuration": 3600, "startTimeGMT": "2026-12-01 07:00:00.0"},
+    {"activityId": 1, "elapsedDuration": 3600},
+    {"activityId": 1, "elapsedDuration": 3600, "startTimeGMT": 20261201},
+])
+def test_garmin_span_odd_start_is_none(row) -> None:
+    assert upload.garmin_span(row) is None
+
+
+def test_garmin_span_without_type_is_other() -> None:
+    assert upload.garmin_span({"startTimeGMT": "2026-12-01 07:00:00", "elapsedDuration": 60})[2] == "other"
+
+
 def test_list_window_crosses_midnight() -> None:
     info = _file(start=datetime(2026, 12, 1, 23, 30, tzinfo=UTC))
     assert upload.list_window(info) == ("2026-11-30", "2026-12-03")
@@ -318,6 +331,22 @@ def test_upload_duplicate_overlap(tmp_path, garmin) -> None:
     assert data["duplicate_by"] == "overlap" and data["duplicate_of"] == 77
     assert data["start"] == "2026-12-13T17:03:40Z" and data["elapsed_s"] == 3600 and data["sport"] == "cycling"
     assert data["warnings"] == []
+
+
+def test_upload_type_option_drives_duplicate_rule(tmp_path, garmin) -> None:
+    # A ride the phone recorded as running, uploaded with --type cycling, matches the watch's cycling row.
+    row = _row("2026-12-01 07:00:00", 1800, "road_biking")
+    row["activityId"] = 88
+    fake = garmin(get_activity_types=[TYPES], get_activities_by_date=[[row]])
+    data = run_upload(gpx_file(tmp_path), type_key="cycling")
+    assert "_post_upload" not in fake.names
+    assert data["action"] == "noop" and data["duplicate_by"] == "overlap" and data["duplicate_of"] == 88
+    assert data["sport"] == "cycling"
+
+
+def test_upload_type_option_sets_sport_in_dry_run(tmp_path, garmin) -> None:
+    garmin(get_activity_types=[TYPES], get_activities_by_date=[[]])
+    assert run_upload(gpx_file(tmp_path), type_key="cycling", dry_run=True)["payload"]["sport"] == "cycling"
 
 
 def test_upload_dry_run(tmp_path, garmin) -> None:
@@ -428,6 +457,19 @@ def test_upload_id_lookup_ignores_known_row(tmp_path, garmin) -> None:
            _post_upload=[(200, "accepted")])
     data = run_upload(fit_file(tmp_path))
     assert data["id"] is None
+
+
+def test_upload_id_lookup_skips_malformed_rows(tmp_path, garmin) -> None:
+    odd = _row("2026-12-13 17:03:40.0", 3600, "virtual_ride")
+    odd["activityId"] = 3
+    no_id = _row("2026-12-13 17:03:40", 3600, "virtual_ride")
+    del no_id["activityId"]
+    new = _row("2026-12-13 17:03:40", 3600, "virtual_ride")
+    new["activityId"] = NEW_ID
+    garmin(get_activities_by_date=[[], [odd, no_id, new]],
+           _post_upload=[(202, {"detailedImportResult": {"uploadId": 123456}})])
+    data = run_upload(fit_file(tmp_path))
+    assert data["id"] == NEW_ID and data["warnings"] == []
 
 
 def test_upload_id_not_found(tmp_path, garmin) -> None:
@@ -565,3 +607,26 @@ def test_toggle_elevation_posts_form_without_parsing(tmp_path) -> None:
     upload._toggle_elevation(type("Api", (), {"garth": Garth()})(), NEW_ID)
     assert sent == {"sub": "connectapi", "url": f"/activity-service/activity/toggleElevationCorrection/{NEW_ID}",
                     "data": {"elevationCorrected": "true"}, "api": True}
+
+
+def test_post_upload_vanished_file_is_bad_args_error(tmp_path) -> None:
+    gone = tmp_path / "gone.fit"
+    with pytest.raises(ValueError, match="cannot read gone.fit"):
+        upload._post_upload(type("Api", (), {"garth": object()})(), gone)
+
+
+def test_device_elevation_first_read_fails_after_retries(garmin) -> None:
+    err = ApiError("not_found", "Endpoint not found (404)", 404)
+    fake = garmin(get_activity=[err, err, err, err])
+    warning = asyncio.run(upload._device_elevation(NEW_ID))
+    assert fake.sleeps == [2, 4, 8]
+    assert fake.names == ["get_activity"] * 4 and "_toggle_elevation" not in fake.names
+    assert warning is not None and warning.startswith("Elevation source not checked")
+
+
+def test_device_elevation_second_read_fails_after_toggle(garmin) -> None:
+    fake = garmin(get_activity=[activity(True), ApiError("network", "Server error (500)", 500)],
+                  _toggle_elevation=[None])
+    warning = asyncio.run(upload._device_elevation(NEW_ID))
+    assert fake.names == ["get_activity", "_toggle_elevation", "get_activity"]
+    assert warning is not None and warning.startswith("Elevation source switched, but not checked")

@@ -197,7 +197,9 @@ Result: `{"action": "create", "resource": "activity", "id": <new id or null>, "e
 A duplicate is the same with `action: "noop"`, `id: null`, `duplicate_of` the Garmin id (null when a 409 named none) and `duplicate_by` `overlap` (the list) or `garmin` (409).
 Once Garmin has returned the activity, nothing fails the command: a failed name, type or elevation step is a `warnings` entry on an `ok` envelope.
 When Garmin accepts the file but sends no id and the list does not show it, `id` is null with a warning to check `pace activity list`.
-The reads inside the flow are live and stored nowhere; a successful upload drops the cached activity lists and the activity's own keys.
+The activity list and activity reads inside the flow are live and stored nowhere.
+The activity types come from the 30-day cache.
+A successful upload drops the cached activity lists and the activity's own keys.
 Python callers use `pace.upload.upload_file`, which raises `PaceError` only before the upload lands.
 
 `activity effort ID [--rpe 1-10] [--feel LABEL]` sends only the given field(s) inside `summaryDTO`.

@@ -9,7 +9,7 @@ import asyncio
 import difflib
 import json
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -131,10 +131,13 @@ def read_file(path: str | Path) -> FileInfo:
 def garmin_span(row: dict) -> tuple[datetime, float, str] | None:
     """A Garmin activity row -> (start as aware UTC, length in s, sport family); None without a start or a length."""
     start, length = row.get("startTimeGMT"), row.get("elapsedDuration") or row.get("duration")
-    if not start or not length:
+    if not isinstance(start, str) or not length:
         return None
-    return (datetime.strptime(start, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC), float(length),
-            family(row.get("activityType")))
+    try:
+        return (datetime.strptime(start, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC), float(length),
+                family(row.get("activityType")))
+    except (ValueError, TypeError):
+        return None
 
 
 def is_duplicate(info: FileInfo, rows: list[dict]) -> dict | None:
@@ -182,7 +185,11 @@ def _post_upload(api: Any, path: Path) -> tuple[int, Any]:
     """The library's upload request, keeping the reply: (status, JSON or text). A 409 (Garmin already has
     the activity) is returned with its body; any other error is raised for `safe_call` to map."""
     try:
-        with path.open("rb") as fh:
+        fh = path.open("rb")
+    except OSError as err:
+        raise ValueError(f"cannot read {path.name}: {err}") from err
+    try:
+        with fh:
             resp = api.garth.post("connectapi", UPLOAD_PATH, files={"file": (path.name, fh)}, api=True)
     except GarthHTTPError as err:
         if http_status(err) != 409:
@@ -242,7 +249,8 @@ async def _find_new(info: FileInfo, known: set[Any]) -> int | None:
         ok, rows, _ = await _list(info)
         if not ok:
             continue
-        row = is_duplicate(info, [r for r in rows or [] if r.get("activityId") not in known])
+        fresh = [r for r in rows or [] if r.get("activityId") is not None and r["activityId"] not in known]
+        row = is_duplicate(info, fresh)
         if row is not None:
             return row["activityId"]
     return None
@@ -287,6 +295,8 @@ async def upload_file(path: str | Path, *, name: str | None = None, type_key: st
         raise PaceError("bad_args", f"{info.path.name}: the GPX file names no known activity type; "
                                     "give one with --type (e.g. running, cycling)")
     type_dto = await _activity_type(put_key) if put_key else None
+    # --type decides the sport too: the duplicate rule and the result use the type the activity will have.
+    info = replace(info, sport=family(type_key or info.type_key))
 
     ok, rows, err = await _list(info)
     if not ok:
