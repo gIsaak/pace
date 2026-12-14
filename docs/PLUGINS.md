@@ -64,6 +64,11 @@ contract; use `pace.envelope.run` (or `pace.envelope.fail` for an error) instead
 After `pip install -e .`, the subcommand appears in `pace --help` and runs
 as `pace hello world`.
 
+## Calling pace from a plugin
+
+`pace.upload.upload_file(path, *, name=None, type_key=None, dry_run=False)` is an async function a plugin may call to put a FIT or GPX file on Garmin Connect.
+It returns the `data` dict of `pace activity upload` and raises `pace.envelope.PaceError` only before the upload lands.
+
 ## Error handling
 
 Load failures are logged through `pace.envelope.log` -- visible only with `--verbose`,

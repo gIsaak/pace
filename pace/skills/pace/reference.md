@@ -23,6 +23,7 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | activity | `pace activity weather` | id | What was the weather during it? |
 | activity | `pace activity gear` | id | Which gear was linked to it? |
 | activity | `pace activity effort` | id | (G) Set RPE (1-10) and/or feel on one activity. |
+| activity | `pace activity upload` | none | (G) Upload one FIT or GPX file (MyWhoosh, phone) unless Garmin has it; sets name, type, device elevation. `--dry-run` first. |
 | activity | `pace activity export` | id | Download one activity file (FIT, GPX, ...). |
 | activity | `pace activity export-range` | date | Download every activity in a range into a folder. |
 | auth | `pace auth status` | none | Are Garmin tokens present, which athlete folder is in use (`folder`), and are its skills current (`skills_current`)? If not logged in, the user runs `cd <folder> && pace auth login` (plain `pace auth login` when `folder` is null). |

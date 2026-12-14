@@ -1,4 +1,4 @@
-"""Activity commands: list, show, gear, splits, hr-zones, power-zones, details, weather, last, export, effort."""
+"""Activity commands: list, show, gear, splits, hr-zones, power-zones, details, weather, last, export, effort, upload."""
 
 import asyncio
 from collections.abc import Callable
@@ -18,10 +18,11 @@ from pace.effort import parse_feel, parse_rpe, with_effort
 from pace.envelope import PaceError, Result, fail, run
 from pace.factory import BUCKET_OPT, FIELDS_OPT, FROM_OPT, NO_CACHE_OPT, RAW_OPT, TO_OPT, shape_args
 from pace.shape import BUCKETS, MAX_ROWS, apply, choose_bucket, prune, tz_offset_s
+from pace.upload import upload_file
 from pace.writes import DRY_RUN_OPT, run_write
 from pace.writespecs import effort_spec
 
-app = typer.Typer(no_args_is_help=True, help="Workouts and activity history; set effort (RPE/feel) on one activity.")
+app = typer.Typer(no_args_is_help=True, help="Workouts and activity history; set effort (RPE/feel) on one activity; upload a FIT or GPX file.")
 
 _LIST_TTL = 600
 DETAIL_TTL = 86400
@@ -359,3 +360,17 @@ def effort(activity_id: int = typer.Argument(..., metavar="ACTIVITY_ID"),
         fail(cmd, err)
     spec = effort_spec(activity_id, rpe, label)
     run(cmd, args, lambda: run_write(spec, dry_run=dry_run))
+
+
+@app.command("upload")
+def upload(file: str = typer.Argument(..., metavar="FILE", help="One .fit or .gpx file."),
+           name: str | None = typer.Option(None, "--name", help="Activity name (GPX: the track name by default)."),
+           type_key: str | None = typer.Option(None, "--type", help="Garmin type key: cycling, virtual_ride, running, ..."),
+           dry_run: bool = DRY_RUN_OPT) -> None:
+    """Upload one FIT or GPX file unless Garmin already has the activity; set its name, type and elevation source."""
+    args = {"file": file, "name": name, "type": type_key, "dry_run": dry_run}
+
+    async def work() -> Result:
+        return Result(await upload_file(file, name=name, type_key=type_key, dry_run=dry_run))
+
+    run("activity upload", args, work)

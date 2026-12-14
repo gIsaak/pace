@@ -80,7 +80,7 @@ def test_writes_and_dsl_in_schema() -> None:
     assert "link" in data["groups"]["gear"] and "effort" in data["groups"]["activity"]
     writes = {c["name"] for c in data["commands"] if c.get("write")}
     assert writes == {"workout push", "workout schedule", "workout delete", "log weight add", "log weight delete",
-                      "log hydration", "log bp add", "log bp delete", "activity effort",
+                      "log hydration", "log bp add", "log bp delete", "activity effort", "activity upload",
                       "gear link", "gear unlink", "plan push", "plan unpush", "zones push", "requests apply"}
     assert "requests apply --dry-run makes its validation reads" in data["writes"]["dry_run"]
     assert "requests-applied.jsonl" in data["writes"]["idempotency"]
@@ -253,3 +253,13 @@ def test_zones_sport_in_schema() -> None:
     assert z["cycling"]["path"] == "$PACE_HOME/zones-cycling.json" and z["cycling"]["power_rule"] == "coggan-7z-v1"
     assert z["cycling"]["tests"] == ["drift", "cp"] and z["cycling"]["analyze_tests"] == ["drift", "cp", "race"]
     assert z["cycling"]["lt1_proxy_fraction"] == 0.70
+
+
+def test_activity_upload_entry() -> None:
+    data = build_schema(None)
+    entry = {c["name"]: c for c in data["commands"]}["activity upload"]
+    assert entry["write"] is True and entry["args"] == ["FILE"]
+    assert entry["flags"] == ["--name", "--type", "--dry-run"]
+    result = data["writes"]["result"]
+    assert "activity" in result["resource"].split(" | ") and "noop" in result["action"]
+    assert "activity upload" in data["writes"]["dry_run"] and "activity upload" in data["writes"]["idempotency"]

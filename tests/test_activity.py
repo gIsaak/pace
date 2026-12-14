@@ -304,3 +304,25 @@ def test_zone_time_commands_pass_id(fake_api, name, method) -> None:
     assert res.exit_code == 0 and doc["command"] == f"activity {name}"
     assert fake_api["calls"][-1][:2] == (method, (123,))
     assert doc["data"] == zones
+
+
+def test_upload_cli_dry_run(monkeypatch, tmp_path) -> None:
+    seen = {}
+
+    async def fake_upload(path, **kwargs):
+        seen.update(path=path, **kwargs)
+        return {"dry_run": True, "payload": {"would": "upload"}}
+
+    monkeypatch.setattr("pace.commands.activity.upload_file", fake_upload)
+    ride = tmp_path / "ride.fit"
+    ride.write_bytes(b"x")
+    res = runner.invoke(app, ["upload", str(ride), "--name", "X", "--type", "virtual_ride", "--dry-run"])
+    doc = json.loads(res.stdout)
+    assert doc["ok"] is True and doc["data"]["dry_run"] is True
+    assert (seen["name"], seen["type_key"], seen["dry_run"]) == ("X", "virtual_ride", True)
+
+
+def test_upload_cli_missing_file(tmp_path) -> None:
+    res = runner.invoke(app, ["upload", str(tmp_path / "nope.fit")])
+    assert res.exit_code == 2
+    assert json.loads(res.stdout)["error"]["code"] == "bad_args"

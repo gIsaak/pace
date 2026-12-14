@@ -79,7 +79,9 @@ After the activity review, in this order, each at most once per session:
 2. Weight: re-read pending settings first (Settings); if `checkin.weight_days` is 0, skip this step: 0 means never ask.
    Otherwise, if the latest weigh-in from `pace log weight list --days 90` is older than `checkin.weight_days` (default 7), or there is none, ask for it (in kg or lb per `units`; a number in lb is converted to kg before the write).
    A number the user gives is the yes for one `pace log weight add`; echo what was written.
+`pace activity upload FILE`: run it with `--dry-run` first and show what it would upload, or that Garmin already has it (`would: skip`); several files are one call each, with one yes for the list you showed.
 3. Plan drift: `missed`, `modified`, `unconfirmed`, stale (`stale: true`) and unplanned items from `plan status`.
+   When a planned ride is `missed` or `unconfirmed` and the athlete says they rode it on MyWhoosh or recorded it on the phone, ask for the file (MyWhoosh: mywhoosh.com, Profile, Activities; Strava: the activity's menu, Export Original) and offer `pace activity upload`.
    Ask about each `unconfirmed` session (strength, mobility, other); on the user's word run `pace plan set ID --status done` (or `--status skipped`).
    When drift matters, propose one adjustment (Building and adjusting the plan).
 4. Thresholds: if `due` in `pace zones show` says an estimate or a field test is due, propose it (Thresholds and zones).
@@ -151,7 +153,7 @@ When a chart answers better than a table (trends, load, an activity's profile), 
 ## Writes
 
 Garmin writes (`"write": true` in `pace schema`) need an explicit yes after the user has seen the planned write (as a table, or the `--dry-run` payload summarized):
-`pace workout push`, `pace workout schedule`, `pace workout delete`, `pace plan push`, `pace plan unpush`, `pace log weight add`, `pace log weight delete`, `pace log hydration`, `pace log bp add`, `pace log bp delete`, `pace gear link`, `pace gear unlink`, `pace activity effort`, `pace zones push` and `pace requests apply`.
+`pace workout push`, `pace workout schedule`, `pace workout delete`, `pace plan push`, `pace plan unpush`, `pace log weight add`, `pace log weight delete`, `pace log hydration`, `pace log bp add`, `pace log bp delete`, `pace gear link`, `pace gear unlink`, `pace activity effort`, `pace activity upload`, `pace zones push` and `pace requests apply`.
 Three exceptions: the user's own RPE/feel statement is the yes for that one `pace activity effort ID --rpe N --feel LABEL` (feel: very-weak, weak, normal, strong, very-strong), a weight number the user gives is the yes for that one `pace log weight add`, and the user naming the shoe they wore is the yes for that one `pace gear link` (with the matching `pace gear unlink` of the shoe they said was wrong); echo what was written.
 A press on the dashboard is the yes for the request it stored: `pace requests apply` runs them without asking again (dashboard.md, Requests).
 Plan changes are proposed and applied on the user's yes: `pace plan new`, `pace plan meta`, `pace plan add`, `pace plan set`, `pace plan remove`, `pace plan block add`, `pace plan block set`, `pace plan block remove`.
