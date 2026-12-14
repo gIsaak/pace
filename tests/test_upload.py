@@ -14,8 +14,8 @@ from tests.fitenc import encode_fit, fit_ts
 
 
 def fit_bytes(sport: int = 2, sub_sport: int = 58, elapsed_s: int = 3600) -> bytes:
-    """One session message: start 2026-12-13T17:03:40Z, sport and sub_sport enums (2/58 = cycling/virtual)."""
-    return encode_fit([(18, [(2, 0x86, "I", fit_ts("2026-12-13T17:03:40+00:00")),
+    """One session message: start 2026-03-01T09:00:00Z, sport and sub_sport enums (2/58 = cycling/virtual)."""
+    return encode_fit([(18, [(2, 0x86, "I", fit_ts("2026-03-01T09:00:00+00:00")),
                              (7, 0x86, "I", elapsed_s * 1000),
                              (5, 0x00, "B", sport), (6, 0x00, "B", sub_sport)])])
 
@@ -37,7 +37,7 @@ def write(path: Path, data: bytes | str) -> Path:
 def test_read_fit_virtual_ride(tmp_path) -> None:
     info = upload.read_file(write(tmp_path / "ride.fit", fit_bytes()))
     assert info.fmt == "fit"
-    assert info.start == datetime(2026, 12, 13, 17, 3, 40, tzinfo=UTC)
+    assert info.start == datetime(2026, 3, 1, 9, 0, tzinfo=UTC)
     assert info.elapsed_s == 3600
     assert info.type_key == "virtual_ride"
     assert info.sport == "cycling"
@@ -53,7 +53,7 @@ def test_read_fit_bad_crc_still_reads(tmp_path) -> None:
     data = bytearray(fit_bytes())
     data[-2:] = bytes(b ^ 0xFF for b in data[-2:])
     info = upload.read_file(write(tmp_path / "ride.fit", bytes(data)))
-    assert info.start == datetime(2026, 12, 13, 17, 3, 40, tzinfo=UTC)
+    assert info.start == datetime(2026, 3, 1, 9, 0, tzinfo=UTC)
     assert info.elapsed_s == 3600
     assert info.type_key == "virtual_ride"
 
@@ -239,7 +239,7 @@ TYPES = [{"typeId": 1, "typeKey": "running", "parentTypeId": 17},
          {"typeId": 4, "typeKey": "other", "parentTypeId": 17},
          {"typeId": 6, "typeKey": "trail_running", "parentTypeId": 1},
          {"typeId": 152, "typeKey": "virtual_ride", "parentTypeId": 2}]
-# The FIT from `fit_bytes` starts 2026-12-13T17:03:40Z and lasts 1 h; the GPX below 2026-12-01T07:00Z, 30 min.
+# The FIT from `fit_bytes` starts 2026-03-01T09:00:00Z and lasts 1 h; the GPX below 2026-12-01T07:00Z, 30 min.
 GPX_TIMES = ["2026-12-01T07:00:00Z", "2026-12-01T07:30:00Z"]
 NEW_ID = 25400000001
 
@@ -255,8 +255,8 @@ def success_body(activity_id: int = NEW_ID) -> dict:
     return import_result(successes=[{"internalId": activity_id, "externalId": "1", "messages": None}])
 
 
-def duplicate_body(activity_id: int | None = 25391613203) -> dict:
-    failure = {"externalId": "1166115820", "messages": [{"code": 202, "content": "Duplicate Activity."}]}
+def duplicate_body(activity_id: int | None = 25400000002) -> dict:
+    failure = {"externalId": "1", "messages": [{"code": 202, "content": "Duplicate Activity."}]}
     if activity_id is not None:
         failure["internalId"] = activity_id
     return import_result(failures=[failure])
@@ -321,15 +321,15 @@ def run_upload(path: Path, **kwargs) -> dict:
 
 
 def test_upload_duplicate_overlap(tmp_path, garmin) -> None:
-    row = _row("2026-12-13 17:05:00", 3500, "virtual_ride")
+    row = _row("2026-03-01 09:01:20", 3500, "virtual_ride")
     row["activityId"] = 77
     fake = garmin(get_activities_by_date=[[row]])
     data = run_upload(fit_file(tmp_path))
     assert fake.names == ["get_activities_by_date"]
-    assert fake.calls[0][1] == ("2026-12-12", "2026-12-14")
+    assert fake.calls[0][1] == ("2026-02-28", "2026-03-02")
     assert data["action"] == "noop" and data["resource"] == "activity" and data["id"] is None
     assert data["duplicate_by"] == "overlap" and data["duplicate_of"] == 77
-    assert data["start"] == "2026-12-13T17:03:40Z" and data["elapsed_s"] == 3600 and data["sport"] == "cycling"
+    assert data["start"] == "2026-03-01T09:00:00Z" and data["elapsed_s"] == 3600 and data["sport"] == "cycling"
     assert data["warnings"] == []
 
 
@@ -372,7 +372,7 @@ def test_upload_dry_run(tmp_path, garmin) -> None:
 
 
 def test_upload_dry_run_duplicate_would_skip(tmp_path, garmin) -> None:
-    row = _row("2026-12-13 17:03:40", 3600, "virtual_ride")
+    row = _row("2026-03-01 09:00:00", 3600, "virtual_ride")
     garmin(get_activities_by_date=[[row]])
     payload = run_upload(fit_file(tmp_path), dry_run=True)["payload"]
     assert payload["would"] == "skip" and payload["duplicate_of"] == 1 and payload["steps"] == []
@@ -424,7 +424,7 @@ def test_upload_409_with_id(tmp_path, garmin) -> None:
     data = run_upload(fit_file(tmp_path))
     assert fake.names == ["get_activities_by_date", "_post_upload"] and fake.invalidated == []
     assert data["action"] == "noop" and data["id"] is None
-    assert data["duplicate_by"] == "garmin" and data["duplicate_of"] == 25391613203
+    assert data["duplicate_by"] == "garmin" and data["duplicate_of"] == 25400000002
 
 
 def test_upload_409_without_id(tmp_path, garmin) -> None:
@@ -436,9 +436,9 @@ def test_upload_409_without_id(tmp_path, garmin) -> None:
 
 
 def test_upload_id_by_lookup(tmp_path, garmin) -> None:
-    old = _row("2026-12-13 10:00:00", 3600, "cycling")
+    old = _row("2026-03-01 02:00:00", 3600, "cycling")
     old["activityId"] = 5
-    new = _row("2026-12-13 17:03:40", 3600, "virtual_ride")
+    new = _row("2026-03-01 09:00:00", 3600, "virtual_ride")
     new["activityId"] = NEW_ID
     fake = garmin(get_activities_by_date=[[old], [old], [old, new]],
                   _post_upload=[(202, {"detailedImportResult": {"uploadId": 123456}})])
@@ -451,7 +451,7 @@ def test_upload_id_by_lookup(tmp_path, garmin) -> None:
 
 def test_upload_id_lookup_ignores_known_row(tmp_path, garmin) -> None:
     # A row already in step 3's list cannot be the new activity, even if it overlaps (another family).
-    known = _row("2026-12-13 17:03:40", 3600, "running")
+    known = _row("2026-03-01 09:00:00", 3600, "running")
     known["activityId"] = 9
     garmin(get_activities_by_date=[[known], [known], [known], [known]],
            _post_upload=[(200, "accepted")])
@@ -460,11 +460,11 @@ def test_upload_id_lookup_ignores_known_row(tmp_path, garmin) -> None:
 
 
 def test_upload_id_lookup_skips_malformed_rows(tmp_path, garmin) -> None:
-    odd = _row("2026-12-13 17:03:40.0", 3600, "virtual_ride")
+    odd = _row("2026-03-01 09:00:00.0", 3600, "virtual_ride")
     odd["activityId"] = 3
-    no_id = _row("2026-12-13 17:03:40", 3600, "virtual_ride")
+    no_id = _row("2026-03-01 09:00:00", 3600, "virtual_ride")
     del no_id["activityId"]
-    new = _row("2026-12-13 17:03:40", 3600, "virtual_ride")
+    new = _row("2026-03-01 09:00:00", 3600, "virtual_ride")
     new["activityId"] = NEW_ID
     garmin(get_activities_by_date=[[], [odd, no_id, new]],
            _post_upload=[(202, {"detailedImportResult": {"uploadId": 123456}})])

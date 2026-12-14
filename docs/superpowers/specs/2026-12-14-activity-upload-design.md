@@ -154,20 +154,17 @@ On the athlete's account:
 
 ### Findings from the manual backfill (2026-12-14)
 
-The one-time backfill went through Garmin's web Import page, not the library's upload call, with the files staged by a scratch script; 86 of 397 Strava activities were missing (80 Strava-app runs as GPX, 3 MyWhoosh FIT, 1 Strava GPX ride, 2 Strava-app walks as FIT).
+The one-time backfill went through Garmin's web Import page, not the library's upload call; the missing activities were mostly Strava-app runs as GPX, plus a few MyWhoosh FIT files and Strava-app walks as FIT.
 
-- Garmin ignored `trk/type` in Strava's GPX: all 81 GPX files came in as `other`, named "<town> Other"; FIT files kept their sport (`virtual_ride`, `walking`).
+- Garmin ignored `trk/type` in Strava's GPX: every GPX file came in as `other`, named "<town> Other"; FIT files kept their sport (`virtual_ride`, `walking`).
   So the upload must set the type of every GPX file; `PUT /activity-service/activity/{id}` with `activityName` and `activityTypeDTO` together worked (running: typeId 1, parent 17; cycling: typeId 2, parent 17).
-- Garmin turned elevation corrections on (DEM) for the GPX uploads, which inflated their gain about 40% (one run 23 m on Strava, 454 m on Garmin, minimum -24 m).
+- Garmin turned elevation corrections on (DEM) for the GPX uploads, which inflated their gain by about 40%.
   Setting `metadataDTO.elevationCorrected` by `PUT` flips the flag but does not recompute.
-  The web app's switch ("change elevation source" to "your device") is `POST /activity-service/activity/toggleElevationCorrection/{id}` with form body `elevationCorrected=true` (the current state; the call toggles it), and it recomputes: the 81 uploads went from 23,943 m to 15,980 m (Strava 16,875 m, raw GPX 18,484 m).
+  The web app's switch ("change elevation source" to "your device") is `POST /activity-service/activity/toggleElevationCorrection/{id}` with form body `elevationCorrected=true` (the current state; the call toggles it), and it recomputes: the gain came back close to Strava's.
   The upload should switch GPX uploads to the device's elevation after upload.
-- Local time: the 3 MyWhoosh rides imported carry the athlete's own time zone, not that of the virtual world (checked 2026-12-14: "Al Ain Virtual Cycling", `startTimeLocal` = `startTimeGMT` + 1 h, `timeZoneId` 124, as most of the athlete's activities since November), so plan matching by local date sees them on the right day.
-
-- Echo: a MyWhoosh ride uploaded through `pace activity upload`, with the Strava "Activities" permission on in Garmin Connect, did not reach Strava a second time (checked 2026-12-14 by the athlete).
-  The ride (2026-12-13, already on Strava from MyWhoosh's own sync) was deleted from Garmin Connect (25391613203) and uploaded again with pace (25397405655, `virtual_ride`, device MyWhoosh); Strava kept one copy.
-  This fits the research: Garmin does not forward activities from non-Garmin devices, and Strava blocks a second activity with the same start.
-  Activities from Garmin devices were not checked.
+- Local time: imported MyWhoosh rides carry the athlete's own time zone, not that of the virtual world, so plan matching by local date sees them on the right day.
+- Echo: with the Strava "Activities" permission on in Garmin Connect, neither a MyWhoosh ride nor a ride from a Garmin watch uploaded through `pace activity upload` reached Strava a second time (checked 2026-12-14 by the athlete; both rides were already on Strava).
+  This fits the research: Garmin does not forward uploaded files to partners, and Strava blocks a second activity with the same start.
 
 ## Decisions (2026-12-14)
 

@@ -70,16 +70,16 @@ Record the answers in a "Task 0 results" section of this plan before Task 2 star
 
 ### Task 0 results (controller, 2026-12-14)
 
-Read-only parts, from the backfill files (`~/Downloads/strava_to_garmin`) and the account:
+Read-only parts, from the backfill files and the account:
 
-- Step 1 (local and read side): the 3 MyWhoosh FITs (Strava "Export Original") have `file_id.manufacturer` `mywhoosh`, `session` `sport` `cycling`, `sub_sport` `virtual_activity`, and a valid checksum under `CrcCheck.RAISE`.
+- Step 1 (local and read side): MyWhoosh FITs (Strava "Export Original") have `file_id.manufacturer` `mywhoosh`, `session` `sport` `cycling`, `sub_sport` `virtual_activity`, and a valid checksum under `CrcCheck.RAISE`.
   Imported through the web page they landed as `virtual_ride`, `metadataDTO.elevationCorrected` false, `manufacturer` `MYWHOOSH`, with `directPower`, `directBikeCadence`, `directHeartRate` in the details.
   So FIT uploads need neither the type `PUT` nor the elevation step (Task 4, steps 6 and 7: the FIT branches stay off), pending the library upload below.
-- Step 6: `get_activity_types()` returns a list (156 entries), each with `typeId`, `typeKey`, `parentTypeId` (also `isHidden`, `restricted`, `trimmable`, `usesConnectedGps`).
+- Step 6: `get_activity_types()` returns a list, each entry with `typeId`, `typeKey`, `parentTypeId` (also `isHidden`, `restricted`, `trimmable`, `usesConnectedGps`).
   `running` 1/17, `cycling` 2/17, `hiking` 3/17, `other` 4/17, `trail_running` 6/1, `walking` 9/17, `indoor_cycling` 25/2, `virtual_ride` 152/2.
-- Step 7: Strava's GPX `trk/type` values are Garmin type keys already: `running` (17 files), `trail_running` (63), `cycling` (1); all times end in `Z`.
+- Step 7: Strava's GPX `trk/type` values are Garmin type keys already (`running`, `trail_running`, `cycling` seen); all times end in `Z`.
   `GPX_TYPES` = `{"running": "running", "trail_running": "trail_running", "cycling": "cycling", "walking": "walking", "hiking": "hiking"}`.
-- Step 2 (library, user's yes): re-uploading the 2026-12-13 MyWhoosh FIT (on Garmin as 25391613203) gives HTTP 409 with body `{"detailedImportResult": {"uploadId": "", ..., "successes": [], "failures": [{"internalId": 25391613203, "externalId": "1166115820", "messages": [{"code": 202, "content": "Duplicate Activity."}]}]}}`; nothing was created.
+- Step 2 (library, user's yes): re-uploading a MyWhoosh FIT already on Garmin gives HTTP 409 with body `{"detailedImportResult": {"uploadId": "", ..., "successes": [], "failures": [{"internalId": <existing activity id>, "externalId": "<id>", "messages": [{"code": 202, "content": "Duplicate Activity."}]}]}}`; nothing was created.
 - Steps 1 (a new upload through the library), 3 to 5 and 8: not run (the user chose the 409 probe only).
   Task 4 builds the success path, the `PUT` retries and the toggle as designed (id from `successes[].internalId`, else the list lookup; 404 retries; toggle only while the flag is true, checked by a second read), and Task 6 verifies them live.
 
@@ -119,7 +119,7 @@ Read-only parts, from the backfill files (`~/Downloads/strava_to_garmin`) and th
 - [ ] **Step 1: Move the FIT encoder**: `encode_fit` and `fit_ts` from `tests/test_fit.py` to `tests/fitenc.py`; `test_fit.py` imports them.
   Run `.venv/bin/python -m pytest tests/test_fit.py -q`; expected: pass.
 - [ ] **Step 2: Failing tests** in `tests/test_upload.py`, files written to `tmp_path`:
-  `test_read_fit_virtual_ride` (`session` with `start_time` 2026-12-13T17:03:40Z, `total_elapsed_time` 3600, `sport` cycling, `sub_sport` virtual_activity -> `start == datetime(2026, 12, 13, 17, 3, 40, tzinfo=UTC)`, `elapsed_s == 3600`, `type_key == "virtual_ride"`, `sport == "cycling"`);
+  `test_read_fit_virtual_ride` (`session` with `start_time` 2026-03-01T09:00:00Z, `total_elapsed_time` 3600, `sport` cycling, `sub_sport` virtual_activity -> `start == datetime(2026, 3, 1, 9, 0, tzinfo=UTC)`, `elapsed_s == 3600`, `type_key == "virtual_ride"`, `sport == "cycling"`);
   `test_read_fit_bad_crc_still_reads` (last two bytes flipped -> same `FileInfo`);
   `test_read_gpx_times` parametrized over `2026-12-01T07:00:00Z`, `2026-12-01T08:00:00+01:00` and `2026-12-01T07:00:00` -> all `start == datetime(2026, 12, 1, 7, 0, tzinfo=UTC)`;
   `test_read_gpx_name_and_type` (`trk/name` "Morning Run", a `trk/type` in `GPX_TYPES` -> `name`, `type_key`, `sport == "running"`);
@@ -242,11 +242,9 @@ Depends on Task 0 steps 1 to 6 (response shapes, 404 window, toggle semantics, t
 
 ### Task 6 results (controller, 2026-12-14)
 
-- Step 1, with the user's yes, on a FIT not yet on Garmin (`2026-04-19_Ride_18175777781.fit`, a Forerunner 55 ride held back from the backfill): the dry run said `would: upload`; the upload returned `action: "create"`, `id: 25397345801`, no warnings, and dropped the cached activity lists; Garmin shows "Vittorio Veneto Cycling", `cycling`, 72.5 km, 1236 m.
-  Running it again returned `action: "noop"`, `duplicate_by: "overlap"`, `duplicate_of: 25397345801`.
-  Dry runs on the 2026-12-13 MyWhoosh FIT and a backfill GPX both said `would: skip` with the right Garmin ids.
+- Step 1, with the user's yes, on a FIT from a Garmin watch not yet on Garmin Connect: the dry run said `would: upload`; the upload returned `action: "create"` with the new id, no warnings, and dropped the cached activity lists; the ride shows on Garmin Connect as `cycling`.
+  Running it again returned `action: "noop"`, `duplicate_by: "overlap"`, `duplicate_of` the new id.
+  Dry runs on a MyWhoosh FIT and a backfill GPX already on Garmin both said `would: skip` with the right Garmin ids.
 - Step 2 (GPX name, type and elevation) not run: no GPX that is not on Garmin yet; the GPX steps are covered by tests only.
-- Echo (spec Task 0, step 8), on the user's request: the 2026-12-13 MyWhoosh ride was deleted from Garmin Connect (25391613203), its FIT (downloaded from mywhoosh.com) uploaded with `pace activity upload` (25397405655, `virtual_ride`, MyWhoosh, elevation correction off, no warnings), and RPE 6 / feel normal set again with `pace activity effort`.
-  The user saw no second copy on Strava.
-  The athlete folder's references to the old id (diary entry 4, the cycling zones record's ride list) were moved to the new id.
-
+- Echo (spec Task 0, step 8), on the user's request: a MyWhoosh ride was deleted from Garmin Connect and its FIT (downloaded from mywhoosh.com) uploaded with `pace activity upload` (`virtual_ride`, MyWhoosh, elevation correction off, no warnings); its RPE and feel were set again with `pace activity effort`, and the athlete folder's references to the old id moved to the new one.
+  With the Strava "Activities" permission on, the user saw no second copy on Strava, neither of this ride nor of the Step 1 ride.
