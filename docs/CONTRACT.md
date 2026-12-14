@@ -159,7 +159,10 @@ Documented in `pace schema` and the skill; never repeated per response.
 Sixteen commands mutate Garmin Connect: `workout push`, `workout schedule`, `workout delete`, `log weight add`, `log weight delete`, `log hydration`, `log bp add`, `log bp delete`, `gear link`, `gear unlink`, `activity effort`, `activity upload`, `plan push`, `plan unpush`, `zones push`, `requests apply`.
 Every one of them takes `--dry-run`; `pace schema` marks each with `"write": true` and lists them under `data.writes`.
 
-`--dry-run` makes no network call, with three exceptions that read but write nothing: `zones push --dry-run` makes one live read of the watch zones (never the cache; with `--sport cycling` one live read per set, HR zones and power zones), because the body is built on it, and `requests apply --dry-run` makes the reads its checks need (Page requests below), and `activity upload --dry-run` makes the reads its steps need (the activity types when the cache is cold, one live activity list, never the cache).
+`--dry-run` makes no network call, with three exceptions that read but write nothing:
+`zones push --dry-run` makes one live read of the watch zones (never the cache; with `--sport cycling` one live read per set, HR zones and power zones), because the body is built on it.
+`requests apply --dry-run` makes the reads its checks need (Page requests below).
+`activity upload --dry-run` makes the reads its steps need (the activity types when the cache is cold, one live activity list, never the cache).
 It returns `{"dry_run": true, "payload": ...}`: the exact call pace will make, so a caller can inspect precisely what would be sent before committing to it.
 The payload shape depends on the command: `workout push` shows the full Garmin workout body; `workout schedule` and `workout delete` show `{"path": ..., "json": ...}` (delete has no body); the `log` commands and `gear link`/`gear unlink` show `{"method": ..., ...arguments}` for the garminconnect call; `activity effort` shows `{"path": ..., "json": ...}` like `workout schedule`; `activity upload` shows `{"file", "start", "elapsed_s", "sport", "would": "upload"|"skip", "duplicate_of", "steps"}`, each step `{"step": "upload"|"update"|"elevation", "path", "json"|"form"}` (the upload step shows `form: {"file": <name>}`, the update and elevation paths `{id}` for the id the upload would return, the elevation step `"conditional": true`); `zones push` shows `{"before", "after", "body"}`, per set with `--sport cycling` (see Zones below); `requests apply` returns one result per request with the dry-run payloads of its writes in `did` (Page requests below).
 
@@ -170,7 +173,9 @@ Without `--dry-run`, a successful write returns `{"action": "create"|"delete"|"u
 `gear link` and `gear unlink` return `link`/`unlink` on `activity_gear`; `activity effort` returns `update` on `activity_effort`; `zones push` returns `update` on `hr_zones` (`cycling_zones` with `--sport cycling`); all four have `id: null`.
 A failed write raises the same error envelope as a read (`docs/CONTRACT.md` error table above); no partial-success shape exists for a single write.
 `zones push --sport cycling` makes up to two writes (HR zones, then power zones): when the second fails after the first landed, the error message says which set was written.
-`activity upload` has its own result (Activity upload below), as do `plan push` and `plan unpush`: they are batches with their own result shape (see Plan below), and so is `requests apply` (Page requests below).
+`activity upload` has its own result (Activity upload below).
+`plan push` and `plan unpush` are batches with their own result shape (see Plan below).
+`requests apply` is a batch too (Page requests below).
 
 Deletes are limited to workouts, weigh-ins and blood-pressure readings; activities and other resources are never deleted through `pace`.
 The only activity edits are gear links, perceived effort, and the name, type and elevation source of an activity pace just uploaded; no other activity field is ever written.
