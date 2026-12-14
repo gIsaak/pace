@@ -150,6 +150,7 @@ On the athlete's account:
 7. The `trk/type` values in the backfill's GPX files, for the mapping table.
 8. Echo: with the Strava "Activities" permission on in Garmin Connect, the uploaded MyWhoosh ride does not appear on Strava a second time.
    If it does, the build stops and the athlete decides (Decisions, 3).
+   Done 2026-12-14: no echo (Findings, Echo).
 
 ### Findings from the manual backfill (2026-12-14)
 
@@ -162,6 +163,11 @@ The one-time backfill went through Garmin's web Import page, not the library's u
   The web app's switch ("change elevation source" to "your device") is `POST /activity-service/activity/toggleElevationCorrection/{id}` with form body `elevationCorrected=true` (the current state; the call toggles it), and it recomputes: the 81 uploads went from 23,943 m to 15,980 m (Strava 16,875 m, raw GPX 18,484 m).
   The upload should switch GPX uploads to the device's elevation after upload.
 - Local time: the 3 MyWhoosh rides imported carry the athlete's own time zone, not that of the virtual world (checked 2026-12-14: "Al Ain Virtual Cycling", `startTimeLocal` = `startTimeGMT` + 1 h, `timeZoneId` 124, as most of the athlete's activities since November), so plan matching by local date sees them on the right day.
+
+- Echo: a MyWhoosh ride uploaded through `pace activity upload`, with the Strava "Activities" permission on in Garmin Connect, did not reach Strava a second time (checked 2026-12-14 by the athlete).
+  The ride (2026-12-13, already on Strava from MyWhoosh's own sync) was deleted from Garmin Connect (25391613203) and uploaded again with pace (25397405655, `virtual_ride`, device MyWhoosh); Strava kept one copy.
+  This fits the research: Garmin does not forward activities from non-Garmin devices, and Strava blocks a second activity with the same start.
+  Activities from Garmin devices were not checked.
 
 ## Decisions (2026-12-14)
 

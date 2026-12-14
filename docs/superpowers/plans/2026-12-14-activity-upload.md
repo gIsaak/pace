@@ -246,4 +246,7 @@ Depends on Task 0 steps 1 to 6 (response shapes, 404 window, toggle semantics, t
   Running it again returned `action: "noop"`, `duplicate_by: "overlap"`, `duplicate_of: 25397345801`.
   Dry runs on the 2026-12-13 MyWhoosh FIT and a backfill GPX both said `would: skip` with the right Garmin ids.
 - Step 2 (GPX name, type and elevation) not run: no GPX that is not on Garmin yet; the GPX steps are covered by tests only.
+- Echo (spec Task 0, step 8), on the user's request: the 2026-12-13 MyWhoosh ride was deleted from Garmin Connect (25391613203), its FIT (downloaded from mywhoosh.com) uploaded with `pace activity upload` (25397405655, `virtual_ride`, MyWhoosh, elevation correction off, no warnings), and RPE 6 / feel normal set again with `pace activity effort`.
+  The user saw no second copy on Strava.
+  The athlete folder's references to the old id (diary entry 4, the cycling zones record's ride list) were moved to the new id.
 
