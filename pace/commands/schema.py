@@ -290,8 +290,7 @@ def build_schema(group: str | None) -> dict[str, Any]:
             info["extra"] = loaded.plugin.extra
             info["has_notes"] = loaded.plugin.notes is not None
             if group == st.name:
-                notes = loaded.plugin.notes
-                info["notes"] = notes.read_text(encoding="utf-8") if notes is not None else None
+                info["notes"] = loaded.notes_text
         statuses[st.name] = info
     if group is None:
         extra_view: dict[str, Any] = {"plugins": statuses}

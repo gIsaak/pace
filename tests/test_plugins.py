@@ -263,6 +263,24 @@ def test_missing_notes_refused(tmp_path) -> None:
     assert _status().status == "loaded"
 
 
+def test_undecodable_notes_refused(tmp_path) -> None:
+    notes = tmp_path / "notes.md"
+    notes.write_bytes(b"caf\xe9\n")
+    _load(FakeEP("demo", lambda: demo_plugin(notes=notes)))
+    status = _status()
+    assert status.status == "refused" and "notes" in status.error and "UnicodeDecodeError" in status.error
+    assert not plugins.LOADED
+
+
+def test_notes_read_once_at_load(tmp_path) -> None:
+    notes = _notes(tmp_path)
+    with attached(FakeEP("demo", lambda: demo_plugin(notes=notes))):
+        assert plugins.LOADED["demo"].notes_text == "Coach notes.\n"
+        notes.unlink()  # `pace schema demo` serves the text read at load, not the file
+        out = json.loads(CliRunner().invoke(pace.cli.app, ["schema", "demo"]).stdout)
+    assert out["ok"] is True and out["data"]["plugins"]["demo"]["notes"] == "Coach notes.\n"
+
+
 def test_single_command_plugin_loads() -> None:
     app = typer.Typer(help="One command.", rich_markup_mode=None)
 

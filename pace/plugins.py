@@ -12,7 +12,7 @@ must not be empty. `commands` holds one schema entry per leaf command of the app
 - `args` (argument names upper-cased, in order) and `flags` (option long names) are filled from the command when
   absent and must match it when present; `local_write` and `human_only` default to false;
 - `exportable` is always false (true is refused), `plugin` is set by pace, and a write needs `--dry-run`.
-`notes`, when set, must be an existing file.
+`notes`, when set, must be an existing UTF-8 file; its text is read once, at load.
 
 A plugin that cannot be imported or built is `failed`, one that breaks a rule is `refused`; either way it is left
 out and pace runs as if it were not installed. Its status is in `STATUSES` (logged by the root callback with
@@ -63,11 +63,13 @@ class PluginStatus:
 
 @dataclass(frozen=True)
 class Loaded:
-    """An attached plugin: its group help (without the `[plugin] ` prefix) and its entries, checked and filled."""
+    """An attached plugin: its group help (without the `[plugin] ` prefix), its entries, checked and filled, and
+    the text of its notes, read once at load (None without notes)."""
 
     plugin: Plugin
     help: str
     commands: list[dict[str, Any]]
+    notes_text: str | None = None
 
 
 LOADED: dict[str, Loaded] = {}
@@ -143,8 +145,14 @@ def _check(name: str, plugin: Any, builtins: set[str]) -> Loaded:
         raise _Refused(f"the entry point is a {type(plugin).__name__}, not a pace.plugins.Plugin")
     if name in builtins:
         raise _Refused(f"{name!r} is already a pace command")
-    if plugin.notes is not None and not plugin.notes.is_file():
-        raise _Refused(f"notes file {plugin.notes} does not exist")
+    notes_text = None
+    if plugin.notes is not None:
+        if not plugin.notes.is_file():
+            raise _Refused(f"notes file {plugin.notes} does not exist")
+        try:
+            notes_text = plugin.notes.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as err:
+            raise _Refused(f"notes file {plugin.notes} cannot be read as UTF-8: {type(err).__name__}: {err}") from None
     group = typer.main.get_group(plugin.app)  # help is read from here: app.info.help may be a placeholder
     if not (help_ := (group.help or "").strip()):
         raise _Refused("the app has no help (Typer(help=...) or a callback docstring)")
@@ -162,7 +170,7 @@ def _check(name: str, plugin: Any, builtins: set[str]) -> Loaded:
         raise _Refused(f"commands declared twice: {twice}")
     if undeclared := sorted(set(leaves) - set(declared)):
         raise _Refused(f"commands in the app but not declared: {undeclared}")
-    return Loaded(plugin, help_, commands)
+    return Loaded(plugin, help_, commands, notes_text)
 
 
 def load_plugins(app: typer.Typer, eps: Iterable[Any] | None = None) -> None:
