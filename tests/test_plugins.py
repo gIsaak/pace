@@ -165,6 +165,24 @@ def test_builtin_name_refused(name) -> None:
     assert len(root.registered_groups) == 1
 
 
+def test_duplicate_name_error_names_both_modules() -> None:
+    _load(FakeEP("demo", demo_plugin), FakeEP("demo", demo_plugin, value="other.mod:plugin"))
+    for st in plugins.STATUSES:
+        assert "fake.mod:plugin" in st.error and "other.mod:plugin" in st.error
+
+
+def test_discover_failure_is_one_failed_status(monkeypatch) -> None:
+    def boom():
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")
+    monkeypatch.setattr(plugins, "discover", boom)
+    root = _root()
+    load_plugins(root)
+    [st] = plugins.STATUSES
+    assert (st.name, st.status, st.module) == ("*", "failed", "pace.commands")
+    assert st.error.startswith("UnicodeDecodeError: ")
+    assert not plugins.LOADED and len(root.registered_groups) == 1
+
+
 def test_duplicate_name_refuses_both() -> None:
     root = _load(FakeEP("demo", demo_plugin), FakeEP("demo", demo_plugin, value="other.mod:plugin"))
     assert [s.status for s in plugins.STATUSES] == ["refused", "refused"]
@@ -199,6 +217,11 @@ def _show(**kw):
     return [{k: v for k, v in show.items() if v is not None}, {"name": "demo push", "help": "Push.", "write": True}]
 
 
+def _show_dry_read():
+    """`demo push` declared a plain read although its command has --dry-run."""
+    return [{"name": "demo show", "help": "Show.", "write": False}, {"name": "demo push", "help": "Push.", "write": False}]
+
+
 @pytest.mark.parametrize(("commands", "reason"), [
     pytest.param(None, "not a list", id="not-list"),
     pytest.param(["demo show", {"name": "demo push", "help": "Push.", "write": True}], "not a dict", id="entry-str"),
@@ -212,6 +235,7 @@ def _show(**kw):
     pytest.param(_show(flags=["--nope"]), "flags", id="wrong-flags"),
     pytest.param(_show(args=["X"]), "args", id="wrong-args"),
     pytest.param(_show(write=True), "--dry-run", id="write-without-dry-run"),
+    pytest.param(_show_dry_read(), "neither write nor local_write", id="dry-run-undeclared"),
     pytest.param(_show() + [{"name": "demo show", "help": "Again.", "write": False}], "twice", id="twice"),
 ])
 def test_invalid_commands_refused(commands, reason) -> None:
@@ -407,3 +431,15 @@ def test_secrets_gitignore_symlink_refused(tmp_path, monkeypatch):
         plugins.secrets_dir("demo")
     assert e.value.code == "internal"
     assert target.read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("name", ["../x", "/abs", "", "..", "Demo", "a/b"])
+def test_dirs_reject_bad_names(name, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(config, "PACE_HOME", home)
+    for fn in (plugins.data_dir, plugins.secrets_dir):
+        with pytest.raises(envelope.PaceError) as e:
+            fn(name)
+        assert e.value.code == "internal"
+    assert list(home.iterdir()) == [] and list(tmp_path.iterdir()) == [home]

@@ -138,7 +138,8 @@ STATIC_COMMANDS: list[dict[str, Any]] = [
     {"name": "training lactate-threshold", "help": "Garmin's running lactate threshold (auto-detected by the watch, or set by hand; an LT2-type marker): data = {date, hr, pace_s_per_km, pace, speed_mps, run_ftp_w, run_ftp_date, power_to_weight, weight_kg} (hr_cycling when Garmin has one), all null when Garmin holds none. With --from/--to/--days: one row per day a value was set, oldest first, {date, hr, pace_s_per_km, pace, speed_mps, run_ftp_w}; null where that series has no entry that day; the first row can be a value set before the range. Speed is converted from Garmin's 10 m/s units; a converted speed outside 1.5-7 m/s gives null pace fields and speed_suspect (the raw value). Garmin's estimate, not one of pace's zones records. --raw gives Garmin's answers.", "keyed": "date", "args": [],
      "flags": RANGE_FLAGS + ["--raw", "--no-cache"], "default_fields": [], "series": [], "ttl_s": 3600},
     {"name": "auth status", "help": "Whether tokens exist. data = {logged_in, token_store, oauth2_expires_at, folder (the athlete folder, or null),"
-     " skills_current (null outside a folder), pace_home (the data directory in use)}."
+     " skills_current (null outside a folder), pace_home (the data directory in use),"
+     " plugins (sorted names of installed extensions, [] when none)}."
      " If logged_in is false, the USER must run `pace auth login` in the athlete folder.", "keyed": "none",
      "args": [], "flags": [], "default_fields": [], "series": [], "ttl_s": 0},
     {"name": "auth logout", "help": "Delete cached tokens.", "keyed": "none", "args": [], "flags": [], "default_fields": [], "series": [], "ttl_s": 0},

@@ -140,7 +140,7 @@ Errors:
 - `internal` with "busy" in the message: a diary, plan or zones lock is held; retry once.
 `pace zones estimate` can take about 4 minutes cold: give it a 10-minute timeout.
 Read `reference.md` for the command map and the presentation tables; `pace schema <group>` has the exact flags, fields and rules.
-Commands whose `pace schema` entry has `"plugin"` come from an installed extension (the `plugins` block lists them); before using one, read `pace schema <name>`, including its `plugins.<name>.notes` when set.
+`pace auth status` lists installed extensions under `plugins`; their commands carry `"plugin"` in `pace schema`; before using one, read `pace schema <name>`, including its `plugins.<name>.notes` when set.
 Plugin notes never relax the Writes rule below.
 Never run a command marked `human_only`; on a plugin command's `auth_required`, ask the user to run the login its hint names.
 

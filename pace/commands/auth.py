@@ -6,7 +6,7 @@ from pathlib import Path
 import typer
 
 from pace import auth as auth_mod
-from pace import config
+from pace import config, plugins
 from pace.initfolder import default_data_note, skills_current
 from pace.envelope import Result, run
 
@@ -23,7 +23,8 @@ def status() -> None:
                        "oauth2_expires_at": s["oauth2_expires_at"],
                        "folder": str(folder) if folder else None,
                        "skills_current": skills_current(folder) if folder else None,
-                       "pace_home": str(config.PACE_HOME)})
+                       "pace_home": str(config.PACE_HOME),
+                       "plugins": sorted(plugins.LOADED)})
 
     run("auth status", {}, work)
 

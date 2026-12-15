@@ -1,4 +1,4 @@
-"""Third-party command groups, registered under the `pace.commands` entry point.
+"""First-party command groups, registered under the `pace.commands` entry point.
 
 A plugin's pyproject.toml names a `Plugin` object; the entry-point name is the plugin's name and its command group:
 
@@ -124,6 +124,8 @@ def _entry(name: str, e: Any, leaves: dict[str, click.Command]) -> dict[str, Any
             raise _Refused(f"{where}: {key} {e[key]!r} differ from the command's {value!r}")
     if e["write"] and "--dry-run" not in built["flags"]:
         raise _Refused(f"{where}: a write command needs --dry-run")
+    if "--dry-run" in built["flags"] and not (e["write"] or e.get("local_write", False)):
+        raise _Refused(f"{where}: has --dry-run but is declared neither write nor local_write")
     return {**e, **built, "local_write": e.get("local_write", False), "human_only": e.get("human_only", False),
             "exportable": False}
 
@@ -158,10 +160,17 @@ def load_plugins(app: typer.Typer, eps: Iterable[Any] | None = None) -> None:
     Each plugin's whole pipeline runs with stdout sent to stderr and every exception but Ctrl-C caught, so a
     plugin's import-time print, `sys.exit` or build error can neither end pace nor add to its one envelope.
     Nothing is logged here: `--verbose` is not known yet, so the root callback logs the statuses."""
-    eps = list(discover() if eps is None else eps)
+    if eps is None:
+        try:
+            eps = discover()
+        except Exception as err:  # noqa: BLE001 -- a broken installed package must never end pace
+            STATUSES.append(PluginStatus("*", "failed", f"{type(err).__name__}: {err}", _GROUP))
+            return
+    eps = list(eps)
     if not eps:
         return
     uses = Counter(ep.name for ep in eps)
+    values = {n: " and ".join(sorted(e.value for e in eps if e.name == n)) for n, k in uses.items() if k > 1}
     builtins = set(typer.main.get_group(app).commands)  # before any plugin attaches
     for ep in eps:
         status: Literal["loaded", "failed", "refused"] = "loaded"
@@ -171,7 +180,7 @@ def load_plugins(app: typer.Typer, eps: Iterable[Any] | None = None) -> None:
                 if not isinstance(ep.name, str) or not _NAME.fullmatch(ep.name):
                     raise _Refused(f"invalid name {ep.name!r}: a lowercase letter, then lowercase letters, digits or '-'")
                 if uses[ep.name] > 1:
-                    raise _Refused(f"{uses[ep.name]} entry points are named {ep.name!r}")
+                    raise _Refused(f"{uses[ep.name]} entry points are named {ep.name!r}: {values[ep.name]}")
                 loaded = _check(ep.name, ep.load(), builtins)
                 app.add_typer(loaded.plugin.app, name=ep.name, help="[plugin] " + loaded.help)
                 LOADED[ep.name] = loaded
@@ -184,8 +193,14 @@ def load_plugins(app: typer.Typer, eps: Iterable[Any] | None = None) -> None:
         STATUSES.append(PluginStatus(ep.name, status, error, ep.value))
 
 
+def _check_name(name: str) -> None:
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        raise PaceError("internal", f"invalid plugin name {name!r}: a lowercase letter, then lowercase letters, digits or '-'")
+
+
 def data_dir(name: str) -> Path:
     """$PACE_HOME/plugins/<name>, created (mode 0700) on every call."""
+    _check_name(name)
     d = config.PACE_HOME / "plugins" / name
     d.mkdir(parents=True, exist_ok=True)
     d.chmod(0o700)  # mkdir's mode is cut by the umask

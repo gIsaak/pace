@@ -1,6 +1,6 @@
 """Root conftest, imported before any test module (and so before `pace.cli` attaches plugins): an installed
 plugin must not change any test run, including the test folders of plugins themselves. Discovery finds nothing
-here; `REAL_DISCOVER` is the real one, for the test that every installed plugin loads."""
+here; `REAL_DISCOVER` is the real one, kept for tests that need real discovery."""
 
 import pace.plugins
 

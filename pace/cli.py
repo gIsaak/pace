@@ -1,6 +1,7 @@
 """Pace CLI entry point."""
 
 import sys
+import traceback
 
 import click
 import typer
@@ -92,6 +93,7 @@ def main() -> None:
         envelope.emit(envelope.error(_cmd(), envelope.PaceError("bad_args", err.format_message())))
         sys.exit(2)
     except Exception as err:  # noqa: BLE001 -- a stray error (a plugin's, say) must still end in one envelope
+        envelope.log(traceback.format_exc())
         envelope.emit(envelope.error(_cmd(), envelope.PaceError("internal", f"{type(err).__name__}: {err}")))
         sys.exit(1)
     sys.exit(rv if isinstance(rv, int) else 0)
