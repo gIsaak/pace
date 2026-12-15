@@ -243,3 +243,9 @@ No MyWhoosh code and no uv workspace in this PR.
 
 - [ ] **Step 1:** Draft a top-level comment for `gIsaak/pace` issue #4, prefixed `🤖`: plugins live in this repo as uv workspace members (simplicity, maintainability, first-party plugins first); taken: the five gaps of the MyWhoosh brief plus findings 2, 3, 4, 7, 8; findings 5 and 6 deferred until a plugin lives outside the repo or has another author; coach notes served by `pace schema <name>`; plugin entries not exportable for now; link to the PR.
 - [ ] **Step 2:** Show the draft to the user. Only on their explicit yes, post it with `gh api repos/gIsaak/pace/issues/4/comments -F body=@<file>`. (The global rule against `gh issue comment` is about PR replies that belong in a review thread; an issue has no threads, so a top-level comment is the only form, and the user asked for this reply.)
+
+## Task 6 results
+
+Checked 2026-12-15 with uv 0.13.14, in throwaway tool directories, on a local git repo laid out as a workspace (core at the root, member under `plugins/` with `{ workspace = true }` on the core).
+1. `uv tool install "git+<repo>" --with "<plug> @ git+<repo>#subdirectory=plugins/<plug>"` resolves and installs both; the plugin's entry point is visible to the core. The workspace source causes no conflict, so the plugin PR needs no change for it.
+2. `uv tool upgrade <core>` keeps the `--with` plugin (it stays in `uv-receipt.toml` and `uv tool list --show-with`) and reinstalls it from the same new commit as the core.
