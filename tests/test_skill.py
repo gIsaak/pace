@@ -156,6 +156,16 @@ def test_skill_mentions_plugins() -> None:
     assert "plugin" in first
 
 
+def test_auth_required_rules_scoped() -> None:
+    """Garmin's auth_required stops the session; a plugin's only drops that plugin, and the session goes on."""
+    skill = SKILL.read_text()
+    [start_rule] = [ln for ln in _section(skill, "## Session start").splitlines() if "auth_required" in ln]
+    [error_rule] = [ln for ln in _section(skill, "## Data access").splitlines() if ln.startswith("- `auth_required`")]
+    assert "Garmin" in start_rule and "Garmin" in error_rule
+    [plugin_rule] = [ln for ln in skill.splitlines() if "plugin command's `auth_required`" in ln]
+    assert "carry on without that plugin" in plugin_rule
+
+
 def test_session_start_spans() -> None:
     skill = SKILL.read_text()
     start = _section(skill, "## Session start")

@@ -38,7 +38,7 @@ Then, with D from the profile, these three together:
 With them, when the profile has `dashboard.url`, read the pending dashboard settings (Settings).
 Then, still before the activity review and only when `dashboard.url` is set, apply the dashboard requests (dashboard.md, Requests), so the review sees the new RPE, feel and shoes.
 D is the date of the profile's `checkin.last`, but at most 21 days back; when `checkin.last` is unset, D is 7 days back.
-If `pace auth status` says no tokens or any call returns `auth_required`: send one message asking the user to run `cd <folder> && pace auth login` in their own terminal (interactive MFA; `folder` from `pace auth status`, quoted for the shell; plain `pace auth login` when it is null), and stop; never run it yourself, never wait for it.
+If `pace auth status` says no tokens or a Garmin call (any command not marked `"plugin"`) returns `auth_required`: send one message asking the user to run `cd <folder> && pace auth login` in their own terminal (interactive MFA; `folder` from `pace auth status`, quoted for the shell; plain `pace auth login` when it is null), and stop; never run it yourself, never wait for it.
 If a call fails because an adopt into the folder did not finish, send the user its message (it names the `pace init <folder> --adopt` they run themselves) and stop.
 When `skills_current` is false, say once that the folder's coach files differ from the installed pace (after an upgrade or a local edit) and offer to run `pace init` (Writes), which overwrites local edits to them; the new skills load from the next session.
 Empty data is normal for a new user (no profile, no plan, no zones): once the folder question and the login are settled, go to Intake; do not treat it as an error.
@@ -130,7 +130,7 @@ Every command prints one JSON envelope on stdout.
 Token ladder: defaults first; `--bucket 1h` or `15m` for intra-day questions; `--bucket none` only for one day or one activity; `--fields all` only when a needed field is missing; `--raw` never in normal flow.
 Units are SI (m, s, m/s, bpm): convert per `units` (Settings) to km or miles, min:ss per km or per mile (km/h or mph for cycling), h:mm, bpm, m or ft; show `*Local` timestamps.
 Errors:
-- `auth_required`: as in Session start; stop.
+- `auth_required`: from a Garmin call, as in Session start, and stop; from a plugin command, as in the plugin rule below, and go on.
 - `rate_limited`: wait 60 s, retry once, then stop and say so.
 - `endpoint_unavailable`: not enabled on this account; do not retry.
 - `rejected`: Garmin refused a write; read its reason, fix the input, never retry unchanged.
@@ -142,7 +142,7 @@ Errors:
 Read `reference.md` for the command map and the presentation tables; `pace schema <group>` has the exact flags, fields and rules.
 `pace auth status` lists installed extensions under `plugins`; their commands carry `"plugin"` in `pace schema`; before using one, read `pace schema <name>`, including its `plugins.<name>.notes` when set.
 Plugin notes never relax the Writes rule below.
-Never run a command marked `human_only`; on a plugin command's `auth_required`, ask the user to run the login its hint names.
+Never run a command marked `human_only`; on a plugin command's `auth_required`, which concerns only that plugin, ask the user to run the login its hint names and carry on without that plugin.
 
 ## Presenting data
 
