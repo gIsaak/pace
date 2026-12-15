@@ -167,7 +167,12 @@ A plugin that ships in this repository is a uv workspace member:
 
 - `plugins/<package>/pyproject.toml` with `pace-cli = { workspace = true }` under `[tool.uv.sources]`;
 - `plugins/<package>/src/<module>/` with the code and `notes.md`;
-- `plugins/<package>/tests/` for its tests.
+- `plugins/<package>/tests/` for its tests, with no `__init__.py`.
+
+The root `pyproject.toml` sets `testpaths = ["tests", "plugins"]`, so a plain `pytest` from the repo root runs the core and every plugin's tests.
+Run plugin tests from the repo root (`.venv/bin/python -m pytest -q plugins/<package>` for one plugin), so the root `conftest.py` keeps installed plugins out of the run.
+An `__init__.py` in `plugins/<package>/tests/` would make that folder a second `tests` package, which clashes with the core one and stops collection.
+Without it, each test module is imported by its file name, so give test files names no other plugin uses (e.g. `test_<package>_cli.py`).
 
 To develop, run `uv sync --all-packages`, which installs every member into the repo venv.
 Before merging a plugin or a core change, run `uv sync --all-packages && .venv/bin/python -m pytest -q`.
