@@ -103,7 +103,8 @@ def _read_gpx(path: Path) -> tuple[datetime, float, str | None, str | None]:
     name = trk.findtext("{*}name") if trk is not None else None
     type_ = trk.findtext("{*}type") if trk is not None else None
     type_key = GPX_TYPES.get((type_ or "").strip().lower())
-    return times[0], (times[-1] - times[0]).total_seconds(), type_key, (name or "").strip() or None
+    # Points out of time order still give the true span: earliest to latest.
+    return min(times), (max(times) - min(times)).total_seconds(), type_key, (name or "").strip() or None
 
 
 def read_file(path: str | Path) -> FileInfo:
@@ -204,11 +205,23 @@ def _toggle_elevation(api: Any, activity_id: int) -> None:
     api.garth.post("connectapi", TOGGLE_PATH.format(id=activity_id), data=TOGGLE_FORM, api=True)
 
 
-def _import_ids(body: Any, key: str) -> list[int]:
-    """`detailedImportResult.<key>[].internalId` of an upload reply, skipping entries without one."""
+def _import_entries(body: Any, key: str) -> list[dict]:
+    """`detailedImportResult.<key>[]` of an upload reply, dicts only."""
     result = body.get("detailedImportResult") if isinstance(body, dict) else None
     entries = result.get(key) if isinstance(result, dict) else None
-    return [e["internalId"] for e in entries or [] if isinstance(e, dict) and e.get("internalId")]
+    return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+
+
+def _import_ids(body: Any, key: str) -> list[int]:
+    """`detailedImportResult.<key>[].internalId` of an upload reply, skipping entries without one."""
+    return [e["internalId"] for e in _import_entries(body, key) if e.get("internalId")]
+
+
+def _failure_reason(failures: list[dict]) -> str:
+    """The `messages[].content` of an upload reply's failures, joined; a fallback when Garmin gave none."""
+    texts = [m["content"] for f in failures for m in f.get("messages") or []
+             if isinstance(m, dict) and isinstance(m.get("content"), str) and m["content"].strip()]
+    return "; ".join(texts) or "no reason given"
 
 
 async def _activity_type(type_key: str) -> dict:
@@ -266,7 +279,10 @@ async def _device_elevation(activity_id: int) -> str | None:
     ok, act, err = await _retrying_404("get_activity", activity_id)
     if not ok:
         return f"Elevation source not checked: {err.message if err else 'no reply'}."
-    if _corrected(act) is not True:
+    corrected = _corrected(act)
+    if corrected is None:
+        return "Elevation source not checked: Garmin's activity reply has no elevation-correction flag."
+    if corrected is False:
         return None
     ok, _, err = await safe_call(_toggle_elevation, activity_id)
     if not ok:
@@ -342,8 +358,16 @@ async def upload_file(path: str | Path, *, name: str | None = None, type_key: st
         found = _import_ids(body, "failures")
         return {**result, "action": "noop", "duplicate_of": found[0] if found else None, "duplicate_by": "garmin"}
 
-    writes.invalidate(LIST_PREFIXES)
     ids = _import_ids(body, "successes")
+    failures = _import_entries(body, "failures")
+    if not ids and failures:
+        # A 2xx that only lists failures: an internalId there is Garmin's existing copy, else a refusal.
+        found = _import_ids(body, "failures")
+        if found:
+            return {**result, "action": "noop", "duplicate_of": found[0], "duplicate_by": "garmin"}
+        raise PaceError("rejected", f"{info.path.name}: Garmin refused the file: {_failure_reason(failures)}")
+
+    writes.invalidate(LIST_PREFIXES)
     activity_id = ids[0] if ids else await _find_new(info, {r.get("activityId") for r in rows})
     if activity_id is None:
         result["warnings"].append("Garmin accepted the upload but sent no activity id, and the activity list "

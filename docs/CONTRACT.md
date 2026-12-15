@@ -189,8 +189,8 @@ Times in the file become UTC; a time without a zone is UTC.
 `--name` sets the activity name; a GPX file otherwise takes its `trk/name`.
 The duplicate check reads one live activity list from the day before the file's start to the day after its end.
 The file is a duplicate when a Garmin activity overlaps its time span by at least half of the shorter span and the sport families match or either side is `other`.
-Garmin's own 409 (already uploaded) is a duplicate too, never an error.
-After the upload pace sets the name and type with one `PUT`, and for GPX switches the elevation source back to the device when Garmin applied its correction (the toggle is sent only while `elevationCorrected` is true, so a re-run cannot switch it back on).
+Garmin's own 409 (already uploaded) is a duplicate too, never an error, and so is a success reply whose only entries are failures naming an existing activity id; a success reply with failures and no id at all is `rejected` with Garmin's messages, before any cache is dropped.
+After the upload pace sets the name and type with one `PUT`, and for GPX switches the elevation source back to the device when Garmin applied its correction (the toggle is sent only while `elevationCorrected` is true, so a re-run cannot switch it back on; a reply without the flag is a warning, never a silent skip).
 
 Result: `{"action": "create", "resource": "activity", "id": <new id or null>, "echo": {"file", "name", "type"}, "start", "elapsed_s", "sport", "duplicate_of": null, "warnings": [...]}`.
 `start` is UTC ISO 8601 with `Z`, `sport` is pace's family (`running`, `cycling`, ...), `echo.type` the Garmin type key set or null.
@@ -229,7 +229,7 @@ A cache failure during that invalidation is logged (`--verbose`) and ignored: th
 
 Creating writes are not idempotent: a retry after an ambiguous failure duplicates the workout/weigh-in/hydration.
 `gear link`, `gear unlink` and `activity effort` set a state, so repeating them is harmless.
-A re-run of `activity upload` is safe too: a file Garmin already has is a `noop`.
+A re-run of `activity upload` is safe too: a file Garmin already has is a `noop`, so a re-run is also the recovery after a `network` error on the upload, which may have landed.
 Verify with the matching read (`workout list`, `log weight list`, `log bp list`) before retrying.
 `requests apply` guards its own retries: its applied log skips a request applied before, and `weight.add` writes nothing when the day already has a manual weigh-in within 100 g.
 The `network` and `rate_limited` hints say so too, since both otherwise read as "retry once".

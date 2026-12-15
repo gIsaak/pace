@@ -245,6 +245,6 @@ Depends on Task 0 steps 1 to 6 (response shapes, 404 window, toggle semantics, t
 - Step 1, with the user's yes, on a FIT from a Garmin watch not yet on Garmin Connect: the dry run said `would: upload`; the upload returned `action: "create"` with the new id, no warnings, and dropped the cached activity lists; the ride shows on Garmin Connect as `cycling`.
   Running it again returned `action: "noop"`, `duplicate_by: "overlap"`, `duplicate_of` the new id.
   Dry runs on a MyWhoosh FIT and a backfill GPX already on Garmin both said `would: skip` with the right Garmin ids.
-- Step 2 (GPX name, type and elevation) not run: no GPX that is not on Garmin yet; the GPX steps are covered by tests only.
+- Step 2 (GPX name, type and elevation): not run through pace, for lack of a GPX not yet on Garmin; Garmin's elevation handling on a GPX import was checked by a manual import in Garmin Connect, and the pace GPX steps are covered by tests.
 - Echo (spec Task 0, step 8), on the user's request: a MyWhoosh ride was deleted from Garmin Connect and its FIT (downloaded from mywhoosh.com) uploaded with `pace activity upload` (`virtual_ride`, MyWhoosh, elevation correction off, no warnings); its RPE and feel were set again with `pace activity effort`, and the athlete folder's references to the old id moved to the new one.
   With the Strava "Activities" permission on, the user saw no second copy on Strava, neither of this ride nor of the Step 1 ride.

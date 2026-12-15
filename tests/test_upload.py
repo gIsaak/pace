@@ -68,6 +68,12 @@ def test_read_gpx_times(tmp_path, stamp) -> None:
     assert info.elapsed_s == 1800
 
 
+def test_read_gpx_points_out_of_order(tmp_path) -> None:
+    times = ["2026-12-01T07:10:00Z", "2026-12-01T07:00:00Z", "2026-12-01T07:30:00Z", "2026-12-01T07:20:00Z"]
+    info = upload.read_file(write(tmp_path / "a.gpx", gpx_text(times)))
+    assert info.start == datetime(2026, 12, 1, 7, 0, tzinfo=UTC) and info.elapsed_s == 1800
+
+
 def test_read_gpx_name_and_type(tmp_path) -> None:
     text = gpx_text(["2026-12-01T07:00:00Z", "2026-12-01T07:30:00Z"], name="Morning Run", type_="Running")
     info = upload.read_file(write(tmp_path / "a.gpx", text))
@@ -246,7 +252,7 @@ NEW_ID = 25400000001
 
 def import_result(successes: list | None = None, failures: list | None = None) -> dict:
     return {"detailedImportResult": {"uploadId": "", "uploadUuid": None, "owner": 1, "fileSize": 100,
-                                     "processingTime": 50, "creationDate": "2026-12-14 10:00:00.0",
+                                     "processingTime": 50, "creationDate": "2026-03-01 09:00:00.0",
                                      "ipAddress": None, "fileName": "x", "report": None,
                                      "successes": successes or [], "failures": failures or []}}
 
@@ -433,6 +439,39 @@ def test_upload_409_without_id(tmp_path, garmin) -> None:
     assert data["action"] == "noop" and data["duplicate_by"] == "garmin" and data["duplicate_of"] is None
     garmin(get_activities_by_date=[[]], _post_upload=[(409, duplicate_body(None))])
     assert run_upload(fit_file(tmp_path))["duplicate_of"] is None
+
+
+def test_upload_2xx_failure_with_id_is_garmin_duplicate(tmp_path, garmin) -> None:
+    fake = garmin(get_activities_by_date=[[]], _post_upload=[(202, duplicate_body())])
+    data = run_upload(fit_file(tmp_path))
+    assert fake.names == ["get_activities_by_date", "_post_upload"] and fake.invalidated == [] and fake.sleeps == []
+    assert data["action"] == "noop" and data["id"] is None
+    assert data["duplicate_by"] == "garmin" and data["duplicate_of"] == 25400000002
+
+
+def test_upload_2xx_failure_without_id_is_rejected(tmp_path, garmin) -> None:
+    body = import_result(failures=[{"externalId": "1", "messages": [{"code": 300, "content": "Bad file."}]}])
+    fake = garmin(get_activities_by_date=[[]], _post_upload=[(202, body)])
+    with pytest.raises(PaceError) as exc:
+        run_upload(fit_file(tmp_path))
+    assert exc.value.code == "rejected" and "ride.fit" in str(exc.value) and "Bad file." in str(exc.value)
+    assert fake.invalidated == [] and fake.sleeps == []
+
+
+def test_upload_2xx_failure_without_messages_is_rejected(tmp_path, garmin) -> None:
+    garmin(get_activities_by_date=[[]], _post_upload=[(202, import_result(failures=[{"externalId": "1"}]))])
+    with pytest.raises(PaceError, match="no reason given") as exc:
+        run_upload(fit_file(tmp_path))
+    assert exc.value.code == "rejected"
+
+
+def test_upload_gpx_without_elevation_flag_warns(tmp_path, garmin) -> None:
+    fake = garmin(get_activity_types=[TYPES], get_activities_by_date=[[]], _post_upload=[(201, success_body())],
+                  connectapi=[None], get_activity=[{"activityId": NEW_ID, "metadataDTO": {}}])
+    data = run_upload(gpx_file(tmp_path))
+    assert "_toggle_elevation" not in fake.names
+    assert data["id"] == NEW_ID and len(data["warnings"]) == 1
+    assert data["warnings"][0].startswith("Elevation source not checked")
 
 
 def test_upload_id_by_lookup(tmp_path, garmin) -> None:
