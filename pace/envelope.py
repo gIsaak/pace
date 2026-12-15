@@ -1,12 +1,13 @@
 """JSON envelope: the only thing pace ever writes to stdout."""
 
 import asyncio
+import contextlib
 import json
 import shlex
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
-from typing import Any, NoReturn
+from typing import Any, NoReturn, TextIO
 
 import typer
 
@@ -93,9 +94,34 @@ def error(command: str, err: PaceError) -> dict[str, Any]:
     }
 
 
+#: The stdout the envelope goes to while a plugin callback runs with `sys.stdout` sent to stderr; None otherwise.
+_REAL_STDOUT: TextIO | None = None
+#: Envelopes written by this process, so a plugin's guard can tell whether its command already answered.
+EMITTED = 0
+
+
 def emit(doc: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(doc, separators=(",", ":"), default=str))
-    sys.stdout.write("\n")
+    global EMITTED
+    out = _REAL_STDOUT if _REAL_STDOUT is not None else sys.stdout
+    out.write(json.dumps(doc, separators=(",", ":"), default=str))
+    out.write("\n")
+    EMITTED += 1
+
+
+@contextlib.contextmanager
+def stdout_to_stderr() -> Iterator[None]:
+    """Send everything printed to stderr while `emit` keeps writing to the stdout in place on entry. The stdout is
+    read on entry, not import, so it follows typer's CliRunner, which swaps `sys.stdout` per invoke. Reentrant."""
+    global _REAL_STDOUT
+    if _REAL_STDOUT is not None:
+        yield
+        return
+    _REAL_STDOUT = sys.stdout
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            yield
+    finally:
+        _REAL_STDOUT = None
 
 
 def fail(command: str, err: PaceError) -> NoReturn:

@@ -5,6 +5,7 @@ import dataclasses
 import json
 import shutil
 import subprocess
+import sys
 from importlib.metadata import entry_points
 
 import pytest
@@ -373,6 +374,126 @@ def test_attached_restores_state() -> None:
         assert plugins.LOADED
     assert (len(pace.cli.app.registered_groups), dict(plugins.LOADED), list(plugins.STATUSES)) == before
     assert "demo" not in get_command(pace.cli.app).commands
+
+
+def _noisy_plugin(*, group_print: bool = False) -> Plugin:
+    """A `demo` plugin whose commands print, exit or both, at the top level and one group down."""
+    app = typer.Typer(help="Noisy.", rich_markup_mode=None)
+    sub = typer.Typer(help="Sub.")
+
+    @app.command("say")
+    def say(word: str) -> None:
+        """Print, then answer."""
+        print("debug")
+        envelope.run("demo say", {"word": word}, lambda: _ret(word))
+
+    @app.command("quit")
+    def quit_() -> None:
+        """Exit without an envelope."""
+        print("bye")
+        sys.exit(5)
+
+    @app.command("done")
+    def done() -> None:
+        """Answer, then exit."""
+        envelope.emit(envelope.ok("demo done", {}, envelope.Result(None)))
+        sys.exit(3)
+
+    @sub.command("say")
+    def sub_say(word: str = typer.Option("x", "--word")) -> None:
+        """Print, then answer, one group down."""
+        print("deep debug")
+        envelope.run("demo sub say", {"word": word}, lambda: _ret(word))
+
+    if group_print:
+        @sub.callback()
+        def sub_cb() -> None:
+            """Sub."""
+            print("group debug")
+
+    app.add_typer(sub, name="sub")
+    names = ["demo say", "demo quit", "demo done", "demo sub say"]
+    return Plugin(app=app, commands=[{"name": n, "help": "H.", "write": False} for n in names])
+
+
+async def _ret(value) -> envelope.Result:
+    return envelope.Result({"value": value})
+
+
+def _one_envelope(stdout: str) -> dict:
+    [line] = stdout.splitlines()
+    return json.loads(line)
+
+
+@pytest.mark.parametrize(("argv", "printed"), [
+    pytest.param(["demo", "say", "hi"], "debug", id="top"),
+    pytest.param(["demo", "sub", "say", "--word", "hi"], "deep debug", id="nested"),
+])
+def test_plugin_command_print_goes_to_stderr(argv, printed) -> None:
+    with attached(FakeEP("demo", _noisy_plugin)):
+        result = CliRunner().invoke(pace.cli.app, argv)
+    out = _one_envelope(result.stdout)
+    assert out["ok"] is True and out["data"] == {"value": "hi"}
+    assert printed in result.stderr and printed not in result.stdout
+    assert result.exit_code == 0
+
+
+def test_plugin_group_callback_print_goes_to_stderr() -> None:
+    with attached(FakeEP("demo", lambda: _noisy_plugin(group_print=True))):
+        result = CliRunner().invoke(pace.cli.app, ["demo", "sub", "say"])
+    assert _one_envelope(result.stdout)["ok"] is True
+    assert "group debug" in result.stderr
+
+
+def test_plugin_sys_exit_becomes_internal_envelope() -> None:
+    with attached(FakeEP("demo", _noisy_plugin)):
+        result = CliRunner().invoke(pace.cli.app, ["demo", "quit"])
+    out = _one_envelope(result.stdout)
+    assert out["ok"] is False and out["command"] == "demo quit"
+    assert out["error"]["code"] == "internal" and "5" in out["error"]["message"]
+    assert result.exit_code == 1 and "bye" in result.stderr
+
+
+def test_plugin_sys_exit_through_main(monkeypatch, capsys) -> None:
+    """The console entry point (standalone_mode=False) gives the same one envelope and exit code."""
+    monkeypatch.setattr(sys, "argv", ["pace", "demo", "quit"])
+    with attached(FakeEP("demo", _noisy_plugin)), pytest.raises(SystemExit) as exc:
+        pace.cli.main()
+    out, err = capsys.readouterr()
+    assert exc.value.code == 1 and _one_envelope(out)["error"]["code"] == "internal" and "bye" in err
+
+
+def test_plugin_sys_exit_after_envelope_keeps_it() -> None:
+    with attached(FakeEP("demo", _noisy_plugin)):
+        result = CliRunner().invoke(pace.cli.app, ["demo", "done"])
+    assert _one_envelope(result.stdout) == {"ok": True, "command": "demo done", "args": {}, "cache": None,
+                                            "shape": None, "truncated": False, "data": None}
+    assert result.exit_code == 3
+
+
+def test_plugin_failure_envelope_unchanged() -> None:
+    """`envelope.fail` (typer.Exit) inside a plugin command keeps its envelope and exit code."""
+    app = typer.Typer(help="Demo.", rich_markup_mode=None)
+
+    @app.command("auth")
+    def auth() -> None:
+        """Needs a login."""
+        envelope.fail("demo auth", envelope.PaceError("auth_required", "log in", hint="Run demo login."))
+
+    app.command("other")(lambda: None)
+    commands = [{"name": "demo auth", "help": "A.", "write": False}, {"name": "demo other", "help": "O.", "write": False}]
+    with attached(FakeEP("demo", lambda: _with_app(app, commands))):
+        result = CliRunner().invoke(pace.cli.app, ["demo", "auth"])
+    assert _one_envelope(result.stdout)["error"]["code"] == "auth_required"
+    assert result.exit_code == 3
+
+
+def test_builtin_print_not_redirected(monkeypatch) -> None:
+    """Only plugin callbacks are wrapped: the real stdout is unset outside them."""
+    with attached(FakeEP("demo", _noisy_plugin)):
+        result = CliRunner().invoke(pace.cli.app, ["schema", "auth"])
+        assert _one_envelope(result.stdout)["ok"] is True
+    assert envelope._REAL_STDOUT is None
 
 
 def _real_entry_points() -> list:

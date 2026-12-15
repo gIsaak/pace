@@ -21,10 +21,11 @@ through this module (`plugins.LOADED`).
 """
 
 import contextlib
+import functools
 import re
 import sys
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from importlib.metadata import EntryPoint, entry_points
 from importlib.resources.abc import Traversable
@@ -35,7 +36,7 @@ import click
 import typer
 import typer.main
 
-from pace import config
+from pace import config, envelope
 from pace.envelope import PaceError
 
 _GROUP = "pace.commands"
@@ -173,6 +174,54 @@ def _check(name: str, plugin: Any, builtins: set[str]) -> Loaded:
     return Loaded(plugin, help_, commands, notes_text)
 
 
+def _command_name() -> str:
+    """The running command's path below the root (`"demo sub say"`), from click's context."""
+    ctx, parts = click.get_current_context(silent=True), []
+    while ctx is not None and ctx.parent is not None:
+        parts.append(ctx.info_name or "")
+        ctx = ctx.parent
+    return " ".join(reversed(parts))
+
+
+def _guarded(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """`fn` run with its prints sent to stderr, the envelope still on stdout, and a `sys.exit` that did not
+    answer turned into one `internal` envelope. `functools.wraps` keeps the signature Typer builds from."""
+    if getattr(fn, "_pace_guarded", False):
+        return fn
+
+    @functools.wraps(fn)
+    def guarded(*args: Any, **kwargs: Any) -> Any:
+        before = envelope.EMITTED
+        with envelope.stdout_to_stderr():
+            try:
+                return fn(*args, **kwargs)
+            except SystemExit as exc:  # typer.Exit and click's exceptions are not SystemExit: they pass as before
+                if envelope.EMITTED > before:  # the command answered, then exited: keep its code
+                    raise typer.Exit(exc.code if isinstance(exc.code, int) else int(exc.code is not None)) from None
+                envelope.fail(_command_name(), PaceError(
+                    "internal", f"the plugin command exited with code {exc.code!r} without an envelope"))
+
+    guarded._pace_guarded = True  # type: ignore[attr-defined]
+    return guarded
+
+
+def _guard(app: typer.Typer) -> None:
+    """Wrap every callback of a plugin's app in `_guarded`, at every level: commands and group callbacks (which
+    run before each command below them). Built-in commands are never wrapped."""
+    for cmd in app.registered_commands:
+        if cmd.callback is not None:
+            cmd.callback = _guarded(cmd.callback)
+    if app.registered_callback is not None and callable(app.registered_callback.callback):
+        app.registered_callback.callback = _guarded(app.registered_callback.callback)
+    if callable(app.info.callback):
+        app.info.callback = _guarded(app.info.callback)
+    for grp in app.registered_groups:
+        if callable(grp.callback):
+            grp.callback = _guarded(grp.callback)
+        if grp.typer_instance is not None:
+            _guard(grp.typer_instance)
+
+
 def load_plugins(app: typer.Typer, eps: Iterable[Any] | None = None) -> None:
     """Attach every valid plugin in `eps` (default: `discover()`) to `app` and record a status per entry point.
 
@@ -201,6 +250,7 @@ def load_plugins(app: typer.Typer, eps: Iterable[Any] | None = None) -> None:
                 if uses[ep.name] > 1:
                     raise _Refused(f"{uses[ep.name]} entry points are named {ep.name!r}: {values[ep.name]}")
                 loaded = _check(ep.name, ep.load(), builtins)
+                _guard(loaded.plugin.app)
                 app.add_typer(loaded.plugin.app, name=ep.name, help="[plugin] " + loaded.help)
                 LOADED[ep.name] = loaded
             except KeyboardInterrupt:
