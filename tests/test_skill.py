@@ -143,8 +143,17 @@ def test_span_checker_catches_drift() -> None:
 def test_writes_section_complete() -> None:
     writes = _section(SKILL.read_text(), "## Writes")
     missing = [n for n, c in _commands().items()
-               if (c.get("write") or c.get("local_write")) and not _mentions(writes, n)]
+               if not c.get("plugin") and (c.get("write") or c.get("local_write")) and not _mentions(writes, n)]
     assert not missing, missing
+
+
+def test_skill_mentions_plugins() -> None:
+    skill = SKILL.read_text()
+    before = skill.split("\n## Presenting data\n", 1)[0]
+    for phrase in ('`"plugin"`', "`pace schema <name>`", "human_only", "never relax"):
+        assert phrase in before, phrase
+    first = next(ln for ln in _section(skill, "## Writes").splitlines() if ln.strip())
+    assert "plugin" in first
 
 
 def test_session_start_spans() -> None:

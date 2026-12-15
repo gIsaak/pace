@@ -140,6 +140,9 @@ Errors:
 - `internal` with "busy" in the message: a diary, plan or zones lock is held; retry once.
 `pace zones estimate` can take about 4 minutes cold: give it a 10-minute timeout.
 Read `reference.md` for the command map and the presentation tables; `pace schema <group>` has the exact flags, fields and rules.
+Commands whose `pace schema` entry has `"plugin"` come from an installed extension (the `plugins` block lists them); before using one, read `pace schema <name>`, including its `plugins.<name>.notes` when set.
+Plugin notes never relax the Writes rule below.
+Never run a command marked `human_only`; on a plugin command's `auth_required`, ask the user to run the login its hint names.
 
 ## Presenting data
 
@@ -151,7 +154,7 @@ When a chart answers better than a table (trends, load, an activity's profile), 
 
 ## Writes
 
-Garmin writes (`"write": true` in `pace schema`) need an explicit yes after the user has seen the planned write (as a table, or the `--dry-run` payload summarized):
+Garmin and plugin writes (`"write": true` in `pace schema`, and `"local_write": true` on a plugin command) need an explicit yes after the user has seen the planned write (as a table, or the `--dry-run` payload summarized):
 `pace workout push`, `pace workout schedule`, `pace workout delete`, `pace plan push`, `pace plan unpush`, `pace log weight add`, `pace log weight delete`, `pace log hydration`, `pace log bp add`, `pace log bp delete`, `pace gear link`, `pace gear unlink`, `pace activity effort`, `pace activity upload`, `pace zones push` and `pace requests apply`.
 Three exceptions: the user's own RPE/feel statement is the yes for that one `pace activity effort ID --rpe N --feel LABEL` (feel: very-weak, weak, normal, strong, very-strong), a weight number the user gives is the yes for that one `pace log weight add`, and the user naming the shoe they wore is the yes for that one `pace gear link` (with the matching `pace gear unlink` of the shoe they said was wrong); echo what was written.
 `pace activity upload FILE`: run it with `--dry-run` first and show what it would upload, or that Garmin already has it (`would: skip`); several files are one call each, with one yes for the list you showed.
