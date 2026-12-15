@@ -1,6 +1,6 @@
-"""Shared runner for every Garmin write: dry-run, call, invalidate, report."""
+"""Shared runner for every write: dry-run, call, report (Garmin writes also invalidate the cache)."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,13 +46,27 @@ def invalidate(prefixes: tuple[str, ...]) -> None:
         log(f"invalidate failed: {exc}")
 
 
-async def run_write(spec: WriteSpec, *, dry_run: bool) -> Result:
+async def run_call(call: Callable[[], Awaitable[Any]], *, resource: str, action: str, payload: Any,
+                   echo: Any = None, id_of: Callable[[Any], Any] | None = None, dry_run: bool) -> Result:
+    """Run one write: dry-run shows the payload and never awaits `call`; otherwise await it.
+
+    `call` raises `PaceError` on failure; its response feeds `id_of` (None when absent).
+    """
     if dry_run:
-        return Result({"dry_run": True, "payload": spec.payload})
-    ok, resp, err = await safe_call(spec.method, *spec.args, **spec.kwargs)
-    if not ok:
-        assert err is not None
-        raise PaceError.from_api(err)
-    invalidate(spec.invalidate)
-    ident = spec.id_of(resp) if spec.id_of is not None and resp is not None else None
-    return Result({"action": spec.action, "resource": spec.resource, "id": ident, "echo": spec.echo})
+        return Result({"dry_run": True, "payload": payload})
+    resp = await call()
+    ident = id_of(resp) if id_of is not None and resp is not None else None
+    return Result({"action": action, "resource": resource, "id": ident, "echo": echo})
+
+
+async def run_write(spec: WriteSpec, *, dry_run: bool) -> Result:
+    async def call() -> Any:
+        ok, resp, err = await safe_call(spec.method, *spec.args, **spec.kwargs)
+        if not ok:
+            assert err is not None
+            raise PaceError.from_api(err)
+        invalidate(spec.invalidate)
+        return resp
+
+    return await run_call(call, resource=spec.resource, action=spec.action, payload=spec.payload,
+                          echo=spec.echo, id_of=spec.id_of, dry_run=dry_run)
