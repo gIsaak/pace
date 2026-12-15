@@ -19,7 +19,7 @@ demo = "pace_demo.cli:plugin"
 3. `Plugin(app, commands, extra={}, notes=None)` has four fields.
    - `app` is a `typer.Typer`. Its group help is the `help=` of the app or its callback docstring, and must not be empty.
    - `commands` is a list with one schema entry per leaf command of the app, and no other.
-   - `extra` is a dict of extra schema keys, shown under `plugins.<name>.extra` (for example `{"auth_required": "run `pace demo login`"}`, a hint for the coach about the login).
+   - `extra` is a dict of free-form extra schema keys, only echoed under `plugins.<name>.extra` (for example `{"service": "demo.example"}`). Pace does not act on it.
    - `notes` is optional coach notes: a file, for example `resources.files("pace_demo") / "notes.md"`. It must exist.
 
 Each entry in `commands` has these keys:
@@ -136,7 +136,10 @@ A bare `print` or `typer.echo` on stdout would break that contract.
 - `pace.envelope.run(command, args, work)` runs an async `work() -> Result` and prints the envelope.
 - `pace.envelope.fail(command, err)` prints an error envelope for a `PaceError` and exits.
 - `pace.envelope.Result` carries the data of a success.
-- `pace.envelope.PaceError(code, message, http=None, hint=None)` is the one error type. Raise it with the right code: `network` for a transport error (the coach checks with a read before it retries), `rejected` when the service refuses, `auth_required` with a `hint` that names the login to run. Anything else surfaces as `internal`.
+- `pace.envelope.PaceError(code, message, http=None, hint=None)` is the one error type. Raise it with the right code. Anything else surfaces as `internal`.
+  - `network` for a transport error. The envelope hint is "Transient. Retry once after a few seconds. For writes, verify with the matching read before retrying", and the coach retries once, and for a write first checks with the matching read that it did not land.
+  - `rejected` when the service refused the input. The coach reads the reason, fixes the input, and never retries unchanged.
+  - `auth_required` when the plugin's own login is missing or rejected, for example `PaceError("auth_required", "Demo login expired", hint="Ask the user to run `pace demo login`.")`. The coach asks the user to run the login the hint names. Mark the login command `human_only`.
 - `pace.writes.run_call(call, *, resource, action, payload, echo=None, id_of=None, dry_run)` runs one write. On a dry run it returns the payload and never calls `call`. Otherwise it awaits `call()`, lets a `PaceError` propagate, and returns the action, resource, id and echo. It has no rate limiter and no error mapping, and it does not invalidate the cache (call `pace.writes.invalidate(prefixes)` yourself after a write that changes cached Garmin data).
 - `pace.writes.DRY_RUN_OPT` is the shared `--dry-run` option.
 - `pace.plugins.data_dir(name)` is `$PACE_HOME/plugins/<name>/`, created with mode 0700.
@@ -191,5 +194,6 @@ Then delete `.pace/plugins/<name>/` (in the athlete folder) to drop the plugin's
 Load failures never reach stdout.
 `pace -v ...` logs each plugin that is not `loaded` on stderr, with its error.
 `pace schema` has a `plugins` block with one entry per installed entry point: `status` (`loaded`, `failed` or `refused`), `error`, `module`, and for loaded ones `extra` and `has_notes`.
-`pace schema <name>` shows that plugin's block, with its `notes`.
+`pace schema <name>` shows that plugin's block, with its `notes`, only for a loaded plugin.
+For a `failed` or `refused` plugin it returns no group view: its error shows only in the full `pace schema` `plugins` block and with `pace -v`.
 Keep top-level imports cheap: they run on every pace invocation.
