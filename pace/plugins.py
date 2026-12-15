@@ -5,19 +5,26 @@ A plugin's pyproject.toml names a `Plugin` object; the entry-point name is the p
     [project.entry-points."pace.commands"]
     mywhoosh = "pace_mywhoosh.cli:plugin"
 
-The name must match `^[a-z][a-z0-9-]*$` and differ from every built-in group or command and every other plugin
-(a name two entry points share refuses both). The group help is the app's `help=` or its callback docstring, and
-must not be empty. `commands` holds one schema entry per leaf command of the app, and no other:
-- `name` ("<plugin> ..."), `help` (non-empty) and `write` (bool) are required;
-- `args` (argument names upper-cased, in order) and `flags` (option long names) are filled from the command when
-  absent and must match it when present; `local_write` and `human_only` default to false;
-- `exportable` is always false (true is refused), `plugin` is set by pace, and a write needs `--dry-run`.
-`notes`, when set, must be an existing UTF-8 file; its text is read once, at load.
+A plugin is refused when:
+- its name does not match `^[a-z][a-z0-9-]*$`, is a built-in group or command, or is shared by two entry points
+  (which refuses both);
+- the entry point is not a `Plugin`;
+- `notes` is set but is not a file, or cannot be read as UTF-8 (its text is read once, at load);
+- the group help (the app's `help=` or its callback docstring) is empty;
+- a group (the root one or a nested one) has `invoke_without_command=True` or a parameter other than `--help`:
+  its callback would run outside any declared command;
+- `commands` is not a list, or an entry is invalid: not a dict; `name` not starting with "<plugin> "; `plugin`
+  set (pace sets it); `help` empty; `write` missing or not a bool, `local_write` or `human_only` not a bool;
+  `exportable` true; `args` (argument names upper-cased, in order) or `flags` (option long names) given and
+  different from the command's (absent, they are filled from it); a write without `--dry-run`; a command with
+  `--dry-run` declared neither write nor local_write;
+- an entry is declared twice, declared but not in the app, or a leaf command of the app is not declared.
 
 A plugin that cannot be imported or built is `failed`, one that breaks a rule is `refused`; either way it is left
 out and pace runs as if it were not installed. Its status is in `STATUSES` (logged by the root callback with
 `--verbose`), and the plugins that attached are in `LOADED`. Both are only ever changed in place, so read them
-through this module (`plugins.LOADED`).
+through this module (`plugins.LOADED`). An attached plugin's callbacks run with their prints sent to stderr, and
+a `sys.exit` that did not answer becomes one `internal` envelope (`_guarded`).
 """
 
 import contextlib

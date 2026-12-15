@@ -139,7 +139,8 @@ STATIC_COMMANDS: list[dict[str, Any]] = [
      "flags": RANGE_FLAGS + ["--raw", "--no-cache"], "default_fields": [], "series": [], "ttl_s": 3600},
     {"name": "auth status", "help": "Whether tokens exist. data = {logged_in, token_store, oauth2_expires_at, folder (the athlete folder, or null),"
      " skills_current (null outside a folder), pace_home (the data directory in use),"
-     " plugins (sorted names of installed extensions, [] when none)}."
+     " plugins (sorted names of the loaded extensions, [] when none; a missing or broken one shows its reason in"
+     " the plugins block of `pace schema`)}."
      " If logged_in is false, the USER must run `pace auth login` in the athlete folder.", "keyed": "none",
      "args": [], "flags": [], "default_fields": [], "series": [], "ttl_s": 0},
     {"name": "auth logout", "help": "Delete cached tokens.", "keyed": "none", "args": [], "flags": [], "default_fields": [], "series": [], "ttl_s": 0},

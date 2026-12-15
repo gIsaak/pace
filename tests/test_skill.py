@@ -150,7 +150,7 @@ def test_writes_section_complete() -> None:
 def test_skill_mentions_plugins() -> None:
     skill = SKILL.read_text()
     before = skill.split("\n## Presenting data\n", 1)[0]
-    for phrase in ('`"plugin"`', "`pace schema <name>`", "human_only", "never relax"):
+    for phrase in ('`"plugin"`', "`pace schema <name>`", "human_only", "never relax", "the loaded extensions"):
         assert phrase in before, phrase
     first = next(ln for ln in _section(skill, "## Writes").splitlines() if ln.strip())
     assert "plugin" in first

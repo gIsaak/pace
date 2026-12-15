@@ -20,7 +20,7 @@ demo = "pace_demo.cli:plugin"
    - `app` is a `typer.Typer`. Its group help is the `help=` of the app or its callback docstring, and must not be empty.
    - `commands` is a list with one schema entry per leaf command of the app, and no other.
    - `extra` is a dict of free-form extra schema keys, only echoed under `plugins.<name>.extra` (for example `{"service": "demo.example"}`). Pace does not act on it.
-   - `notes` is optional coach notes: a file, for example `resources.files("pace_demo") / "notes.md"`. It must exist.
+   - `notes` is optional coach notes: a file, for example `resources.files("pace_demo") / "notes.md"`. It must exist and be UTF-8, and pace reads it once, at load.
 
 Each entry in `commands` has these keys:
 
@@ -29,18 +29,23 @@ Each entry in `commands` has these keys:
 - `write` (required): true or false. A `write: true` command must have a `--dry-run` option.
 - `args` and `flags`: argument names upper-cased in order, and each option's long name (`--help` excluded). Pace fills them from the command when absent, and refuses the plugin when they differ from the command.
 - `local_write`: true when the command writes a local file only. Defaults to false.
+  Unlike a built-in local write, a plugin command with `local_write: true` also needs the coach to show the planned write and get an explicit yes first.
 - `human_only`: true for a command the coach must never run, such as a login that asks for a password. Defaults to false.
 - `exportable` is always false: `true` is refused, so a plugin command never enters a dashboard recipe.
 - `plugin` is set by pace: a plugin that sets it is refused.
 
 Pace refuses a plugin (status `refused`) when:
 
-- its name is invalid, duplicated, or equal to a built-in command or group;
+- its name is invalid, equal to a built-in command or group, or shared by two entry points (which refuses both);
 - the entry point is not a `Plugin`;
+- `notes` is set but is not a file, or cannot be read as UTF-8;
 - the group help is empty;
-- `commands` is not a list, or an entry is invalid (see above);
-- the declared names differ from the leaf commands of the app, in either direction;
-- `notes` is set but not a file.
+- a group, the root one or a nested one, has `invoke_without_command=True` or a parameter other than `--help`, since its callback would run outside any declared command;
+- `commands` is not a list, or an entry is invalid: not a dict, a `name` not starting with `"<plugin> "`, `plugin` set, an empty `help`, a missing or non-bool `write`, a non-bool `local_write` or `human_only`, `exportable` true, or `args` or `flags` that differ from the command;
+- a `write: true` command has no `--dry-run`;
+- a command with `--dry-run` is declared neither `write` nor `local_write`;
+- an entry is declared twice;
+- an entry is declared but not in the app, or a leaf command of the app is not declared.
 
 A plugin that cannot be imported or built, or that raises while loading, is `failed`.
 Either way it is left out, and pace runs as if it were not installed.
@@ -129,7 +134,8 @@ Use `pace demo hello` to check the plugin is installed.
 ```
 
 Plugin commands print one JSON envelope on stdout through `pace.envelope.run`, like every other pace command.
-A bare `print` or `typer.echo` on stdout would break that contract.
+While a plugin command (or a group callback) runs, pace sends its bare `print` and `typer.echo` to stderr, so they cannot break that contract.
+A `sys.exit` in a plugin command that has not printed an envelope becomes one `internal` envelope naming the exit code; after an envelope, pace exits with that code.
 
 ## What pace offers plugins
 
@@ -143,7 +149,7 @@ A bare `print` or `typer.echo` on stdout would break that contract.
     The coach asks the user to run the login the hint names.
     Mark the login command `human_only`.
   - Pass your own `hint=` for `rejected` and `not_found` too, as for `auth_required`: the default hints name Garmin.
-- `pace.writes.run_call(call, *, resource, action, payload, echo=None, id_of=None, dry_run)` runs one write. On a dry run it returns the payload and never calls `call`. Otherwise it awaits `call()`, lets a `PaceError` propagate, and returns the action, resource, id and echo. It has no rate limiter and no error mapping, and it does not invalidate the cache (call `pace.writes.invalidate(prefixes)` yourself after a write that changes cached Garmin data).
+- `pace.writes.run_call(call, *, resource, action, payload, echo=None, id_of=None, dry_run)` runs one write. On a dry run it returns the payload and never calls `call`. Otherwise it awaits `call()`, lets a `PaceError` propagate, and returns the action, resource, id and echo. An `id_of` that raises is logged and gives a null id, since the write has landed. It has no rate limiter and no error mapping, and it does not invalidate the cache (call `pace.writes.invalidate(prefixes)` yourself after a write that changes cached Garmin data).
 - `pace.writes.DRY_RUN_OPT` is the shared `--dry-run` option.
 - `pace.plugins.data_dir(name)` is `$PACE_HOME/plugins/<name>/`, created with mode 0700.
 - `pace.plugins.secrets_dir(name)` is `<data_dir>/secrets`, mode 0700, holding a `.gitignore` of `*`, so a token kept there is never committed. In an athlete folder it sits next to the Garmin login.
