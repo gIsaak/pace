@@ -1,34 +1,180 @@
-"""Discover third-party command groups registered under the `pace.commands` entry-point.
+"""Third-party command groups, registered under the `pace.commands` entry point.
 
-A plugin's pyproject.toml declares:
+A plugin's pyproject.toml names a `Plugin` object; the entry-point name is the plugin's name and its command group:
 
     [project.entry-points."pace.commands"]
-    myplugin = "myplugin.cli:app"
+    mywhoosh = "pace_mywhoosh.cli:plugin"
 
-The referenced object must be a `typer.Typer`. Import errors are logged (visible with
-`--verbose`) but never abort startup, and never break the one-JSON-document contract.
+The name must match `^[a-z][a-z0-9-]*$` and differ from every built-in group or command and every other plugin
+(a name two entry points share refuses both). The group help is the app's `help=` or its callback docstring, and
+must not be empty. `commands` holds one schema entry per leaf command of the app, and no other:
+- `name` ("<plugin> ..."), `help` (non-empty) and `write` (bool) are required;
+- `args` (argument names upper-cased, in order) and `flags` (option long names) are filled from the command when
+  absent and must match it when present; `local_write` and `human_only` default to false;
+- `exportable` is always false (true is refused), `plugin` is set by pace, and a write needs `--dry-run`.
+`notes`, when set, must be an existing file.
+
+A plugin that cannot be imported or built is `failed`, one that breaks a rule is `refused`; either way it is left
+out and pace runs as if it were not installed. Its status is in `STATUSES` (logged by the root callback with
+`--verbose`), and the plugins that attached are in `LOADED`. Both are only ever changed in place, so read them
+through this module (`plugins.LOADED`).
 """
 
-from importlib.metadata import entry_points
+import contextlib
+import re
+import sys
+from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from importlib.metadata import EntryPoint, entry_points
+from importlib.resources.abc import Traversable
+from typing import Any, Literal
 
+import click
 import typer
-
-from pace.envelope import log
+import typer.main
 
 _GROUP = "pace.commands"
+_NAME = re.compile(r"[a-z][a-z0-9-]*")
 
 
-def load_plugins(app: typer.Typer) -> None:
-    """Attach every discovered plugin Typer sub-app onto `app`."""
-    for ep in entry_points(group=_GROUP):
-        try:
-            obj = ep.load()
-        except Exception as err:
-            log(f"pace: plugin {ep.name!r} failed to load: {err}")
-            continue
+@dataclass(frozen=True)
+class Plugin:
+    """What a plugin's entry point names: its Typer app, a schema entry per command (same keys as the built-in
+    ones), extra schema keys, and optional coach notes (e.g. `resources.files("pace_mywhoosh") / "notes.md"`)."""
 
-        if not isinstance(obj, typer.Typer):
-            log(f"pace: plugin {ep.name!r} did not expose a typer.Typer instance.")
-            continue
+    app: typer.Typer
+    commands: list[dict[str, Any]]
+    extra: dict[str, Any] = field(default_factory=dict)
+    notes: Traversable | None = None
 
-        app.add_typer(obj, name=ep.name, help=f"[plugin] {ep.value}")
+
+@dataclass(frozen=True)
+class PluginStatus:
+    name: str
+    status: Literal["loaded", "failed", "refused"]
+    error: str | None
+    module: str  # the entry point's value, "package.module:attr"
+
+
+@dataclass(frozen=True)
+class Loaded:
+    """An attached plugin: its group help (without the `[plugin] ` prefix) and its entries, checked and filled."""
+
+    plugin: Plugin
+    help: str
+    commands: list[dict[str, Any]]
+
+
+LOADED: dict[str, Loaded] = {}
+STATUSES: list[PluginStatus] = []
+
+
+class _Refused(Exception):
+    """A plugin breaks a rule; the message says which (the first one found)."""
+
+
+def discover() -> list[EntryPoint]:
+    """The installed `pace.commands` entry points; the root conftest replaces it before `pace.cli` is imported."""
+    return list(entry_points(group=_GROUP))
+
+
+def _leaves(cmd: click.Command, path: str) -> dict[str, click.Command]:
+    if isinstance(cmd, click.Group):
+        return {k: v for name, sub in cmd.commands.items() for k, v in _leaves(sub, f"{path} {name}").items()}
+    return {path: cmd}
+
+
+def leaf_names(app: typer.Typer, prefix: str) -> set[str]:
+    """Every leaf command of `app` as `"<prefix> <path>"`. Walks `get_group`, not `get_command`: the latter
+    collapses an app with one command and no callback into that bare command, losing its name."""
+    return set(_leaves(typer.main.get_group(app), prefix))
+
+
+def _long_name(opt: click.Option) -> str:
+    return next((o for o in opt.opts if o.startswith("--")), opt.opts[0])
+
+
+def _entry(name: str, e: Any, leaves: dict[str, click.Command]) -> dict[str, Any]:
+    """One declared entry, checked against its built command and filled with every key code may read."""
+    if not isinstance(e, dict):
+        raise _Refused(f"command entry {e!r} is not a dict")
+    if not isinstance(cmd_name := e.get("name"), str) or not cmd_name.startswith(name + " "):
+        raise _Refused(f"command name {cmd_name!r} does not start with {name + ' '!r}")
+    where = f"command {cmd_name!r}"
+    if "plugin" in e:
+        raise _Refused(f"{where}: key 'plugin' is set by pace")
+    if not isinstance(e.get("help"), str) or not e["help"].strip():
+        raise _Refused(f"{where}: help must be a non-empty string")
+    if not all(isinstance(e.get(k, False), bool) for k in ("local_write", "human_only")) \
+            or not isinstance(e.get("write"), bool):
+        raise _Refused(f"{where}: write (required), local_write and human_only must be true or false")
+    if e.get("exportable", False) is not False:
+        raise _Refused(f"{where}: plugin commands cannot be exportable")
+    if (cmd := leaves.get(cmd_name)) is None:
+        raise _Refused(f"{where} is declared but not in the plugin's app")
+    built = {"args": [p.name.upper() for p in cmd.params if isinstance(p, click.Argument) and p.name],
+             "flags": [f for p in cmd.params if isinstance(p, click.Option) and (f := _long_name(p)) != "--help"]}
+    for key, value in built.items():
+        if key in e and e[key] != value:
+            raise _Refused(f"{where}: {key} {e[key]!r} differ from the command's {value!r}")
+    if e["write"] and "--dry-run" not in built["flags"]:
+        raise _Refused(f"{where}: a write command needs --dry-run")
+    return {**e, **built, "local_write": e.get("local_write", False), "human_only": e.get("human_only", False),
+            "exportable": False}
+
+
+def _check(name: str, plugin: Any, builtins: set[str]) -> Loaded:
+    """Refuse a plugin that breaks a rule; building its click group is part of the check, so a parameter type
+    Typer cannot build fails here instead of in every later command."""
+    if not isinstance(plugin, Plugin):
+        raise _Refused(f"the entry point is a {type(plugin).__name__}, not a pace.plugins.Plugin")
+    if name in builtins:
+        raise _Refused(f"{name!r} is already a pace command")
+    if plugin.notes is not None and not plugin.notes.is_file():
+        raise _Refused(f"notes file {plugin.notes} does not exist")
+    group = typer.main.get_group(plugin.app)  # help is read from here: app.info.help may be a placeholder
+    if not (help_ := (group.help or "").strip()):
+        raise _Refused("the app has no help (Typer(help=...) or a callback docstring)")
+    if not isinstance(plugin.commands, list):
+        raise _Refused("commands is not a list")
+    leaves = _leaves(group, name)
+    commands = [_entry(name, e, leaves) for e in plugin.commands]
+    declared = [c["name"] for c in commands]
+    if twice := sorted(n for n, k in Counter(declared).items() if k > 1):
+        raise _Refused(f"commands declared twice: {twice}")
+    if undeclared := sorted(set(leaves) - set(declared)):
+        raise _Refused(f"commands in the app but not declared: {undeclared}")
+    return Loaded(plugin, help_, commands)
+
+
+def load_plugins(app: typer.Typer, eps: Iterable[Any] | None = None) -> None:
+    """Attach every valid plugin in `eps` (default: `discover()`) to `app` and record a status per entry point.
+
+    Each plugin's whole pipeline runs with stdout sent to stderr and every exception but Ctrl-C caught, so a
+    plugin's import-time print, `sys.exit` or build error can neither end pace nor add to its one envelope.
+    Nothing is logged here: `--verbose` is not known yet, so the root callback logs the statuses."""
+    eps = list(discover() if eps is None else eps)
+    if not eps:
+        return
+    uses = Counter(ep.name for ep in eps)
+    builtins = set(typer.main.get_group(app).commands)  # before any plugin attaches
+    for ep in eps:
+        status: Literal["loaded", "failed", "refused"] = "loaded"
+        error = None
+        with contextlib.redirect_stdout(sys.stderr):
+            try:
+                if not isinstance(ep.name, str) or not _NAME.fullmatch(ep.name):
+                    raise _Refused(f"invalid name {ep.name!r}: a lowercase letter, then lowercase letters, digits or '-'")
+                if uses[ep.name] > 1:
+                    raise _Refused(f"{uses[ep.name]} entry points are named {ep.name!r}")
+                loaded = _check(ep.name, ep.load(), builtins)
+                app.add_typer(loaded.plugin.app, name=ep.name, help="[plugin] " + loaded.help)
+                LOADED[ep.name] = loaded
+            except KeyboardInterrupt:
+                raise
+            except _Refused as err:
+                status, error = "refused", str(err)
+            except BaseException as err:  # noqa: BLE001 -- a broken plugin must never end pace
+                status, error = "failed", f"{type(err).__name__}: {err}"
+        STATUSES.append(PluginStatus(ep.name, status, error, ep.value))

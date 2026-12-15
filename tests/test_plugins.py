@@ -1,0 +1,291 @@
+"""The plugin loader: what attaches, what is refused or failed and why, and that no plugin can break the one
+JSON envelope on stdout."""
+
+import dataclasses
+import json
+from importlib.metadata import entry_points
+
+import pytest
+import typer
+from typer.main import get_command
+from typer.testing import CliRunner
+
+import pace.cli
+from pace import envelope, plugins
+from pace.plugins import Plugin, load_plugins
+from tests.plugin_fakes import FakeEP, attached, demo_plugin
+
+KEYS = {"name", "help", "args", "flags", "write", "local_write", "human_only", "exportable"}
+
+
+@pytest.fixture(autouse=True)
+def _clean_registry():
+    plugins.LOADED.clear()
+    plugins.STATUSES.clear()
+    yield
+    plugins.LOADED.clear()
+    plugins.STATUSES.clear()
+
+
+def _root() -> typer.Typer:
+    """A small stand-in for `pace.cli.app`: one group and one top-level command."""
+    root = typer.Typer(rich_markup_mode=None)
+    activity = typer.Typer()
+
+    @activity.command("list")
+    def list_() -> None:
+        """List."""
+
+    @root.command("schema")
+    def schema() -> None:
+        """Schema."""
+
+    root.add_typer(activity, name="activity")
+    return root
+
+
+def _load(*eps: FakeEP) -> typer.Typer:
+    root = _root()
+    load_plugins(root, eps)
+    return root
+
+
+def _status(name: str = "demo") -> plugins.PluginStatus:
+    [status] = [s for s in plugins.STATUSES if s.name == name]
+    return status
+
+
+def _raise(exc: BaseException):
+    def load():
+        raise exc
+    return load
+
+
+def test_loaded_plugin_attaches() -> None:
+    root = _load(FakeEP("demo", demo_plugin))
+    assert _status() == plugins.PluginStatus("demo", "loaded", None, "fake.mod:plugin")
+    group = get_command(root).commands["demo"]
+    assert group.help == "[plugin] Demo plugin."
+    entries = {c["name"]: c for c in plugins.LOADED["demo"].commands}
+    assert all(set(c) == KEYS for c in entries.values())
+    assert entries["demo show"]["args"] == ["ID"] and entries["demo show"]["flags"] == []
+    assert entries["demo push"]["flags"] == ["--dry-run"] and entries["demo push"]["args"] == []
+    assert not any(c["exportable"] or c["local_write"] or c["human_only"] for c in entries.values())
+
+
+def _with_app(app: typer.Typer, commands: list[dict]) -> Plugin:
+    return Plugin(app=app, commands=commands)
+
+
+def _two_command_app(**kw) -> typer.Typer:
+    app = typer.Typer(rich_markup_mode=None, **kw)
+    app.command("show")(lambda: None)
+    app.command("list")(lambda: None)
+    return app
+
+
+TWO = [{"name": "demo show", "help": "Show.", "write": False}, {"name": "demo list", "help": "List.", "write": False}]
+
+
+def test_help_from_callback_docstring() -> None:
+    app = _two_command_app()
+
+    @app.callback()
+    def cb() -> None:
+        """Doc help."""
+
+    root = _load(FakeEP("demo", lambda: _with_app(app, TWO)))
+    assert _status().status == "loaded"
+    assert plugins.LOADED["demo"].help == "Doc help."
+    assert get_command(root).commands["demo"].help == "[plugin] Doc help."
+
+
+def test_missing_help_refused() -> None:
+    _load(FakeEP("demo", lambda: _with_app(_two_command_app(), TWO)))
+    status = _status()
+    assert status.status == "refused" and "help" in status.error
+    assert "Default" not in status.error
+
+
+def test_import_error_is_failed() -> None:
+    _load(FakeEP("demo", _raise(ImportError("no module named demo"))))
+    status = _status()
+    assert status.status == "failed" and status.error.startswith("ImportError")
+    assert not plugins.LOADED
+
+
+def test_system_exit_is_failed() -> None:
+    _load(FakeEP("demo", _raise(SystemExit(3))))
+    status = _status()
+    assert status.status == "failed" and status.error.startswith("SystemExit")
+
+
+def test_unbuildable_plugin_is_failed() -> None:
+    app = _two_command_app(help="Demo.")
+
+    @app.command("c")
+    def c(v: object) -> None:
+        """Takes a type Typer cannot build."""
+
+    commands = TWO + [{"name": "demo c", "help": "C.", "write": False}]
+    root = _load(FakeEP("demo", lambda: _with_app(app, commands)))
+    assert _status().status == "failed"
+    assert "demo" not in get_command(root).commands
+
+
+def test_keyboard_interrupt_propagates() -> None:
+    with pytest.raises(KeyboardInterrupt):
+        _load(FakeEP("demo", _raise(KeyboardInterrupt())))
+
+
+def test_import_print_goes_to_stderr(capsys) -> None:
+    def load():
+        print("hi")
+        return demo_plugin()
+
+    _load(FakeEP("demo", load))
+    out, err = capsys.readouterr()
+    assert "hi" in err and out == ""
+    assert _status().status == "loaded"
+
+
+def test_bare_typer_refused() -> None:
+    _load(FakeEP("demo", typer.Typer))
+    status = _status()
+    assert status.status == "refused" and "Plugin" in status.error
+
+
+@pytest.mark.parametrize("name", ["activity", "schema"])
+def test_builtin_name_refused(name) -> None:
+    root = _load(FakeEP(name, demo_plugin))
+    assert _status(name).status == "refused"
+    assert not plugins.LOADED
+    assert len(root.registered_groups) == 1
+
+
+def test_duplicate_name_refuses_both() -> None:
+    root = _load(FakeEP("demo", demo_plugin), FakeEP("demo", demo_plugin, value="other.mod:plugin"))
+    assert [s.status for s in plugins.STATUSES] == ["refused", "refused"]
+    assert [s.module for s in plugins.STATUSES] == ["fake.mod:plugin", "other.mod:plugin"]
+    assert not plugins.LOADED and "demo" not in get_command(root).commands
+
+
+@pytest.mark.parametrize("name", ["Demo", "de mo", "../x", ""])
+def test_invalid_name_refused(name) -> None:
+    _load(FakeEP(name, demo_plugin))
+    assert _status(name).status == "refused"
+    assert not plugins.LOADED
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    pytest.param(lambda cs: cs + [{"name": "demo gone", "help": "Gone.", "write": False}], "'demo gone' is declared",
+                 id="declared-not-in-app"),
+    pytest.param(lambda cs: [c for c in cs if c["name"] != "demo push"], "not declared: ['demo push']",
+                 id="app-not-declared"),
+])
+def test_declared_mismatch_refused(change, reason) -> None:
+    plugin = demo_plugin()
+    _load(FakeEP("demo", lambda: dataclasses.replace(plugin, commands=change(plugin.commands))))
+    status = _status()
+    assert status.status == "refused" and reason in status.error
+    assert not plugins.LOADED
+
+
+def _show(**kw):
+    """The demo commands with `demo show`'s entry changed by `kw` (a None value drops the key)."""
+    show = {"name": "demo show", "help": "Show one item.", "write": False} | kw
+    return [{k: v for k, v in show.items() if v is not None}, {"name": "demo push", "help": "Push.", "write": True}]
+
+
+@pytest.mark.parametrize(("commands", "reason"), [
+    pytest.param(None, "not a list", id="not-list"),
+    pytest.param(["demo show", {"name": "demo push", "help": "Push.", "write": True}], "not a dict", id="entry-str"),
+    pytest.param(_show(help=None), "help", id="no-help"),
+    pytest.param(_show(help=" "), "help", id="blank-help"),
+    pytest.param(_show(write="no"), "true or false", id="write-not-bool"),
+    pytest.param(_show(local_write="yes"), "true or false", id="local-write-not-bool"),
+    pytest.param(_show(name="show"), "does not start with 'demo '", id="bad-prefix"),
+    pytest.param(_show(plugin="demo"), "'plugin'", id="plugin-key"),
+    pytest.param(_show(exportable=True), "exportable", id="exportable"),
+    pytest.param(_show(flags=["--nope"]), "flags", id="wrong-flags"),
+    pytest.param(_show(args=["X"]), "args", id="wrong-args"),
+    pytest.param(_show(write=True), "--dry-run", id="write-without-dry-run"),
+    pytest.param(_show() + [{"name": "demo show", "help": "Again.", "write": False}], "twice", id="twice"),
+])
+def test_invalid_commands_refused(commands, reason) -> None:
+    _load(FakeEP("demo", lambda: dataclasses.replace(demo_plugin(), commands=commands)))
+    status = _status()
+    assert status.status == "refused" and reason in status.error
+    assert not plugins.LOADED
+
+
+def test_declared_args_and_flags_that_match_are_kept() -> None:
+    commands = _show(args=["ID"], flags=[], local_write=True)
+    _load(FakeEP("demo", lambda: dataclasses.replace(demo_plugin(), commands=commands, extra={"k": 1})))
+    show = plugins.LOADED["demo"].commands[0]
+    assert show["args"] == ["ID"] and show["local_write"] is True
+    assert commands[0] == {"name": "demo show", "help": "Show one item.", "write": False, "args": ["ID"],
+                           "flags": [], "local_write": True}  # the plugin's own list is not changed
+
+
+def test_missing_notes_refused(tmp_path) -> None:
+    _load(FakeEP("demo", lambda: demo_plugin(notes=tmp_path / "missing.md")))
+    assert _status().status == "refused"
+    (tmp_path / "notes.md").write_text("Notes.")
+    plugins.STATUSES.clear()
+    _load(FakeEP("demo", lambda: demo_plugin(notes=tmp_path / "notes.md")))
+    assert _status().status == "loaded"
+
+
+def test_single_command_plugin_loads() -> None:
+    app = typer.Typer(help="One command.", rich_markup_mode=None)
+
+    @app.command("sync")
+    def sync() -> None:
+        """Sync."""
+
+    root = _load(FakeEP("demo", lambda: _with_app(app, [{"name": "demo sync", "help": "Sync.", "write": False}])))
+    assert _status().status == "loaded"
+    assert set(get_command(root).commands["demo"].commands) == {"sync"}
+
+
+def test_nested_group_names() -> None:
+    app = typer.Typer(help="Nested.", rich_markup_mode=None)
+    workout = typer.Typer(help="Workouts.")
+
+    @workout.command("push")
+    def push(dry_run: bool = typer.Option(False, "--dry-run")) -> None:
+        """Push."""
+
+    app.add_typer(workout, name="workout")
+    assert plugins.leaf_names(app, "demo") == {"demo workout push"}
+    _load(FakeEP("demo", lambda: _with_app(app, [{"name": "demo workout push", "help": "Push.", "write": True}])))
+    assert _status().status == "loaded"
+    assert plugins.LOADED["demo"].commands[0]["flags"] == ["--dry-run"]
+
+
+def test_verbose_logs_statuses_on_stderr_only(monkeypatch) -> None:
+    monkeypatch.setattr(envelope, "VERBOSE", False)
+    runner = CliRunner()
+    with attached(FakeEP("bad", _raise(ImportError("gone")))):
+        result = runner.invoke(pace.cli.app, ["-v", "schema"])
+        assert json.loads(result.stdout)["ok"] is True
+        assert "plugin 'bad' failed: ImportError: gone" in result.stderr
+        result = runner.invoke(pace.cli.app, ["schema"])
+        assert json.loads(result.stdout)["ok"] is True and result.stderr == ""
+
+
+def test_attached_restores_state() -> None:
+    before = (len(pace.cli.app.registered_groups), dict(plugins.LOADED), list(plugins.STATUSES))
+    with attached(FakeEP("demo", demo_plugin)):
+        assert "demo" in get_command(pace.cli.app).commands
+        assert plugins.LOADED
+    assert (len(pace.cli.app.registered_groups), dict(plugins.LOADED), list(plugins.STATUSES)) == before
+    assert "demo" not in get_command(pace.cli.app).commands
+
+
+def test_installed_plugins_load() -> None:
+    """Every plugin really installed in this environment loads (vacuous with none installed): this is what
+    catches a core change that breaks a first-party plugin."""
+    load_plugins(_root(), entry_points(group="pace.commands"))
+    assert [s for s in plugins.STATUSES if s.status != "loaded"] == []

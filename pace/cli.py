@@ -6,9 +6,8 @@ import click
 import typer
 from typer.main import get_command
 
-from pace import __version__, envelope
+from pace import __version__, envelope, plugins
 from pace.commands import activity, auth, cache, chart, config, device, diary, export, gear, goal, init, load, log, plan, profile, requests_cmd, schema, training, wellness, workout, zones
-from pace.plugins import load_plugins
 
 app = typer.Typer(
     name="pace",
@@ -30,7 +29,7 @@ app.command("load", help="Weekly and daily training load.")(load.load)
 app.command("chart", help="Render a PNG chart: volume, plan, recovery, sleep, weight, intensity, power or activity ID.")(chart.chart)
 app.command("export", help="Run the dashboard recipe and write the bundle file.")(export.export)
 app.command("init", help="Create or refresh an athlete folder; --adopt moves the default data in.")(init.init)
-load_plugins(app)
+plugins.load_plugins(app)
 
 
 def _version(value: bool) -> None:
@@ -46,6 +45,9 @@ def _root(
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Log fetch/cache events to stderr."),
 ) -> None:
     envelope.set_verbose(verbose)
+    for s in plugins.STATUSES:  # plugins load before --verbose is known, so their problems are logged here
+        if s.status != "loaded":
+            envelope.log(f"pace: plugin {s.name!r} {s.status}: {s.error}")
     # every command, plugins too, stays out of a half-adopted data directory; init finishes the adopt, schema and
     # --help read nothing (the callback runs before a subcommand parses its --help, so argv is checked)
     if ctx.invoked_subcommand not in ("init", "schema") and "--help" not in sys.argv[1:]:
@@ -74,7 +76,7 @@ def _cmd() -> str:
 
 
 def main() -> None:
-    """Console entry point: usage errors become bad_args envelopes.
+    """Console entry point: usage errors become bad_args envelopes, any other stray error an internal one.
 
     With `standalone_mode=False`, click *returns* the exit code of a
     `typer.Exit` raised inside a command (e.g. by `envelope.fail()`) rather
@@ -89,4 +91,7 @@ def main() -> None:
     except click.ClickException as err:  # UsageError and friends
         envelope.emit(envelope.error(_cmd(), envelope.PaceError("bad_args", err.format_message())))
         sys.exit(2)
+    except Exception as err:  # noqa: BLE001 -- a stray error (a plugin's, say) must still end in one envelope
+        envelope.emit(envelope.error(_cmd(), envelope.PaceError("internal", f"{type(err).__name__}: {err}")))
+        sys.exit(1)
     sys.exit(rv if isinstance(rv, int) else 0)

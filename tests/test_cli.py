@@ -74,6 +74,20 @@ def test_abort_is_envelope_130(monkeypatch, capsys) -> None:
     assert doc["ok"] is False and doc["error"]["code"] == "internal"
 
 
+def test_stray_exception_is_internal_envelope(monkeypatch, capsys) -> None:
+    """An exception no command turned into an envelope (a plugin's, say) still ends in exactly one."""
+    monkeypatch.setattr("sys.argv", ["pace", "cache", "path"])
+    monkeypatch.setattr("pace.commands.cache.run", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1
+    doc = json.loads(out)
+    assert doc["ok"] is False and doc["command"] == "cache path"
+    assert doc["error"]["code"] == "internal" and doc["error"]["message"] == "RuntimeError: boom"
+
+
 def test_auth_status_not_logged_in() -> None:
     doc = json.loads(runner.invoke(app, ["auth", "status"]).stdout)
     assert doc["ok"] and doc["data"]["logged_in"] is False
