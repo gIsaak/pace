@@ -289,3 +289,82 @@ def test_installed_plugins_load() -> None:
     catches a core change that breaks a first-party plugin."""
     load_plugins(_root(), entry_points(group="pace.commands"))
     assert [s for s in plugins.STATUSES if s.status != "loaded"] == []
+
+
+def _notes(tmp_path, text: str = "Coach notes.\n"):
+    path = tmp_path / "notes.md"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _bad_plugin() -> Plugin:
+    raise RuntimeError("boom")
+
+
+def test_schema_lists_plugin_commands(tmp_path) -> None:
+    from pace.commands.schema import build_schema
+    notes = _notes(tmp_path)
+    with attached(FakeEP("demo", lambda: demo_plugin(notes=notes, extra={"k": 1}))):
+        data = build_schema(None)
+    cmds = {c["name"]: c for c in data["commands"]}
+    assert cmds["demo show"]["plugin"] == "demo" and cmds["demo push"]["plugin"] == "demo"
+    assert cmds["demo push"]["write"] is True
+    assert cmds["demo show"]["exportable"] is False and cmds["demo push"]["exportable"] is False
+    assert data["groups"]["demo"] == "Demo plugin."
+    assert data["plugins"]["demo"] == {"status": "loaded", "error": None, "module": "fake.mod:plugin",
+                                       "extra": {"k": 1}, "has_notes": True}
+
+
+def test_schema_group_plugin(tmp_path) -> None:
+    notes = _notes(tmp_path)
+    with attached(FakeEP("demo", lambda: demo_plugin(notes=notes))):
+        result = CliRunner().invoke(pace.cli.app, ["schema", "demo"])
+    out = json.loads(result.stdout)
+    assert out["ok"] is True
+    data = out["data"]
+    assert data["commands"] and all(c["name"].startswith("demo ") for c in data["commands"])
+    assert data["plugins"] == {"demo": {"status": "loaded", "error": None, "module": "fake.mod:plugin",
+                                        "extra": {}, "has_notes": True, "notes": "Coach notes.\n"}}
+
+
+def test_schema_builtin_group_has_no_plugins_block() -> None:
+    with attached(FakeEP("demo", demo_plugin)):
+        out = json.loads(CliRunner().invoke(pace.cli.app, ["schema", "wellness"]).stdout)
+    assert out["ok"] is True and "plugins" not in out["data"]
+
+
+def test_schema_reports_failed_plugin() -> None:
+    from pace.commands.schema import build_schema
+    with attached(FakeEP("bad", _bad_plugin)):
+        data = build_schema(None)
+        out = json.loads(CliRunner().invoke(pace.cli.app, ["schema", "bad"]).stdout)
+    entry = data["plugins"]["bad"]
+    assert entry["status"] == "failed" and entry["error"] and entry["module"] == "fake.mod:plugin"
+    assert "extra" not in entry and "has_notes" not in entry
+    assert out["ok"] is False and out["error"]["code"] == "bad_args" and "Unknown group" in out["error"]["message"]
+
+
+def test_plugin_without_notes() -> None:
+    from pace.commands.schema import build_schema
+    with attached(FakeEP("demo", demo_plugin)):
+        assert build_schema(None)["plugins"]["demo"]["has_notes"] is False
+        assert build_schema("demo")["plugins"]["demo"]["notes"] is None
+
+
+def test_cli_schema_parity_with_plugin() -> None:
+    from pace.commands.schema import build_schema
+    from tests.test_schema import EXEMPT, _walk
+    with attached(FakeEP("demo", demo_plugin)):
+        cli_cmds = _walk(get_command(pace.cli.app)) - EXEMPT
+        schema_cmds = {c["name"] for c in build_schema(None)["commands"]} - EXEMPT
+    assert cli_cmds == schema_cmds
+
+
+def test_recipe_refuses_plugin_command() -> None:
+    from pace.commands.schema import build_schema
+    from pace.recipe import parse_recipe
+    with attached(FakeEP("demo", demo_plugin)):
+        commands = {c["name"]: c for c in build_schema(None)["commands"]}
+    raw = {"version": 1, "datasets": [{"id": "d", "command": "demo show", "columns": {"a": "x"}}]}
+    with pytest.raises(envelope.PaceError, match="not exportable"):
+        parse_recipe(raw, commands)

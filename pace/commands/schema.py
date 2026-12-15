@@ -4,7 +4,7 @@ from typing import Any
 
 import typer
 
-from pace import __version__, fit
+from pace import __version__, fit, plugins
 from pace import pagerequests as preq
 from pace import cycling, cyclingzones
 from pace import zones as zonesmod
@@ -59,7 +59,8 @@ RANGE_FLAGS = ["--from", "--to", "--days"]
 
 #: The write safety contract, shared by every mutating command.
 WRITES: dict[str, Any] = {
-    "dry_run": "--dry-run on every write: no network, data.payload = exact Garmin body; exceptions: zones push --dry-run makes one live read of the watch zones, payload {before, after, body}; activity upload --dry-run makes the reads its steps need (activity types when cold, one live activity list), payload {file, start, elapsed_s, sport, would, duplicate_of, steps}; requests apply --dry-run makes its validation reads (activity, gear list, activity gear, the day's weigh-ins), returns each request with status planned and the dry-run payloads in did, and writes neither Garmin nor its log",
+    "dry_run": "--dry-run on every write: no network, data.payload = exact Garmin body; exceptions: zones push --dry-run makes one live read of the watch zones, payload {before, after, body}; activity upload --dry-run makes the reads its steps need (activity types when cold, one live activity list), payload {file, start, elapsed_s, sport, would, duplicate_of, steps}; requests apply --dry-run makes its validation reads (activity, gear list, activity gear, the day's weigh-ins), returns each request with status planned and the dry-run payloads in did, and writes neither Garmin nor its log; "
+              "a plugin write's --dry-run sends nothing but may read (its own service, or Garmin through upload_file(dry_run=True)); its help names those reads",
     "result": {"action": "create | delete | update | link | unlink | noop (activity upload: Garmin already has it)",
                "resource": "workout | weight | hydration | bp | activity_gear | activity_effort | hr_zones | activity",
                "id": "Garmin-assigned id when the response carries one, else null",
@@ -80,7 +81,8 @@ WRITES: dict[str, Any] = {
                    "plan push skips unchanged pushed sessions (unless --force) and records every landed id. "
                    "requests apply skips a request its applied log ($PACE_HOME/requests-applied.jsonl) holds as applied, "
                    "and adds no weigh-in when the day already has a manual one within 100 g.",
-    "confirm": "agents must show the planned Garmin write and get an explicit yes before calling; "
+    "confirm": "agents must show the planned external write (Garmin, or the service a plugin talks to) and get an explicit yes before calling; "
+               "plugin commands with write: true or local_write: true included; "
                "local_write commands (diary, plan edits, zones, init) are outside this rule; the coaching skill decides when to ask about them. "
                "Exception: requests apply runs the requests the athlete pressed on the private dashboard page, which showed "
                "the planned write before the press, so the press is the yes.",
@@ -274,9 +276,28 @@ def _entry(spec: EndpointSpec) -> dict[str, Any]:
 
 def build_schema(group: str | None) -> dict[str, Any]:
     commands = [_entry(s) for s in REGISTRY] + STATIC_COMMANDS
+    for name, loaded in plugins.LOADED.items():
+        commands += [{**c, "plugin": name} for c in loaded.commands]
     if group is not None:
         commands = [c for c in commands if c["name"].split(" ")[0] == group]
     commands.sort(key=lambda c: c["name"])
+    statuses: dict[str, dict[str, Any]] = {}
+    for st in plugins.STATUSES:
+        info: dict[str, Any] = {"status": st.status, "error": st.error, "module": st.module}
+        loaded = plugins.LOADED.get(st.name) if st.status == "loaded" else None
+        if loaded is not None:
+            info["extra"] = loaded.plugin.extra
+            info["has_notes"] = loaded.plugin.notes is not None
+            if group == st.name:
+                notes = loaded.plugin.notes
+                info["notes"] = notes.read_text(encoding="utf-8") if notes is not None else None
+        statuses[st.name] = info
+    if group is None:
+        extra_view: dict[str, Any] = {"plugins": statuses}
+    elif group in plugins.LOADED:
+        extra_view = {"plugins": {group: statuses[group]}}
+    else:
+        extra_view = {}
     return {
         "version": __version__,
         "units": UNITS,
@@ -297,8 +318,10 @@ def build_schema(group: str | None) -> dict[str, Any]:
                    "export": "Dashboard export: run the recipe of read commands and write the bundle file.",
                    "init": "Athlete folders: create or refresh one; adopt the default data.",
                    "requests": "Dashboard page requests: apply the shoe, effort and weigh-in requests the athlete pressed.",
-                   "zones": "Lactate thresholds and zones: estimate from history, analyze field tests, record, accept (local file); push to the watch."},
+                   "zones": "Lactate thresholds and zones: estimate from history, analyze field tests, record, accept (local file); push to the watch.",
+                   **{name: loaded.help for name, loaded in plugins.LOADED.items()}},
         "commands": commands,
+        **extra_view,
         "export": {"recipe_path": "$PACE_HOME/dashboard/recipe.json", "bundle_path": "$PACE_HOME/dashboard/bundle.json",
                    "recipe_version": RECIPE_VERSION, "refused_flags": list(EXPORT_REFUSED_FLAGS),
                    "max_calls_default": EXPORT_MAX_CALLS, "max_seconds_default": EXPORT_MAX_SECONDS},
@@ -352,7 +375,7 @@ def build_schema(group: str | None) -> dict[str, Any]:
 
 def schema(group: str | None = typer.Argument(None, help="Restrict to one group.")) -> None:
     """Machine-readable manifest of every command, flag, unit and error code."""
-    known = set(GROUPS) | {"activity", "auth", "cache", "config", "workout", "log", "diary", "plan", "load", "chart", "export", "init", "requests", "zones"}
+    known = set(GROUPS) | {"activity", "auth", "cache", "config", "workout", "log", "diary", "plan", "load", "chart", "export", "init", "requests", "zones"} | set(plugins.LOADED)
     if group is not None and group not in known:
         fail("schema", PaceError("bad_args", f"Unknown group {group!r}. Groups: {', '.join(sorted(known))}."))
 

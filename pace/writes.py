@@ -11,7 +11,7 @@ from pace.cache import Cache
 from pace.envelope import PaceError, Result, log
 
 #: Shared by every write command, so it lives with the runner rather than in one of them.
-DRY_RUN_OPT = typer.Option(False, "--dry-run", help="Show the exact Garmin payload; make no network call.")
+DRY_RUN_OPT = typer.Option(False, "--dry-run", help="Show the exact payload; send nothing.")
 
 
 @dataclass(frozen=True)
