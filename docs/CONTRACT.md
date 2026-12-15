@@ -291,7 +291,7 @@ The journal in `~/.pace` is never moved.
 
 ### `auth status` fields
 
-`pace auth status` adds `folder` (the athlete folder, or `null`), `skills_current` (whether the folder's copied skills match the installed pace; `null` outside a folder) `pace_home` (the data directory in use) and `plugins` (the sorted names of loaded plugins, `[]` when none).
+`pace auth status` adds `folder` (the athlete folder, or `null`), `skills_current` (whether the folder's copied skills match the installed pace; `null` outside a folder), `pace_home` (the data directory in use) and `plugins` (the sorted names of loaded plugins, `[]` when none).
 Inside a folder, the `auth_required` hint names `cd <folder> && pace auth login`.
 
 ## Diary
