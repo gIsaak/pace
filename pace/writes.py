@@ -50,12 +50,18 @@ async def run_call(call: Callable[[], Awaitable[Any]], *, resource: str, action:
                    echo: Any = None, id_of: Callable[[Any], Any] | None = None, dry_run: bool) -> Result:
     """Run one write: dry-run shows the payload and never awaits `call`; otherwise await it.
 
-    `call` raises `PaceError` on failure; its response feeds `id_of` (None when absent).
+    `call` raises `PaceError` on failure; its response feeds `id_of` (None when absent). The write has landed by
+    then, so an `id_of` error is logged and gives a null id instead of failing the call.
     """
     if dry_run:
         return Result({"dry_run": True, "payload": payload})
     resp = await call()
-    ident = id_of(resp) if id_of is not None and resp is not None else None
+    ident = None
+    if id_of is not None and resp is not None:
+        try:
+            ident = id_of(resp)
+        except Exception as exc:  # noqa: BLE001 -- the write landed; never report it as failed
+            log(f"{resource} {action}: id not read from the response: {type(exc).__name__}: {exc}")
     return Result({"action": action, "resource": resource, "id": ident, "echo": echo})
 
 

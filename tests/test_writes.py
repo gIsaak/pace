@@ -150,3 +150,16 @@ async def test_run_call_does_not_use_garmin(monkeypatch) -> None:
     call, _ = _counting_call({"id": 1})
     res = await run_call(call, resource="demo_item", action="create", payload={}, dry_run=False)
     assert res.data["resource"] == "demo_item"
+
+
+@pytest.mark.asyncio
+async def test_run_call_id_of_error_keeps_the_landed_write(monkeypatch, capsys) -> None:
+    """`id_of` runs after the write landed, so its error is logged and the id is null; the result stays ok."""
+    monkeypatch.setattr("pace.envelope.VERBOSE", True)
+    call, state = _counting_call({"other": 1})
+    res = await run_call(call, resource="demo_item", action="create", payload={}, echo={"a": 1},
+                         id_of=lambda r: r["id"], dry_run=False)
+    assert res.data == {"action": "create", "resource": "demo_item", "id": None, "echo": {"a": 1}}
+    assert state["awaited"] == 1
+    out, err = capsys.readouterr()
+    assert out == "" and "KeyError" in err
