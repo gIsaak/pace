@@ -375,11 +375,23 @@ def test_attached_restores_state() -> None:
     assert "demo" not in get_command(pace.cli.app).commands
 
 
+def _real_entry_points() -> list:
+    try:
+        from conftest import REAL_DISCOVER  # the root conftest's saved real discovery
+    except ImportError:
+        return list(entry_points(group="pace.commands"))
+    return REAL_DISCOVER()
+
+
 def test_installed_plugins_load() -> None:
-    """Every plugin really installed in this environment loads (vacuous with none installed): this is what
-    catches a core change that breaks a first-party plugin."""
-    load_plugins(_root(), entry_points(group="pace.commands"))
-    assert [s for s in plugins.STATUSES if s.status != "loaded"] == []
+    """Every plugin really installed in this environment loads onto the real app, next to every built-in
+    (vacuous with none installed): this is what catches a core change that breaks a first-party plugin."""
+    eps = _real_entry_points()
+    with attached(*eps):
+        statuses = list(plugins.STATUSES)
+        assert set(plugins.LOADED) == {ep.name for ep in eps}
+    assert [s for s in statuses if s.status != "loaded"] == []
+    assert len(statuses) == len(eps)
 
 
 def _notes(tmp_path, text: str = "Coach notes.\n"):
