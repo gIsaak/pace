@@ -28,6 +28,8 @@ One folder holds one athlete.
 Commands find the folder by walking up from the current directory, so run `pace` and `claude` from inside it.
 Outside any athlete folder, pace uses `~/.pace` and `~/.garminconnect`.
 
+Plugins add command groups; see [docs/PLUGINS.md](docs/PLUGINS.md).
+
 ### Upgrading
 
 ```bash

@@ -1,78 +1,195 @@
 # Pace plugins
 
-Third-party packages can register new top-level command groups via the
-`pace.commands` entry-point.
+A plugin adds a top-level command group to pace.
+It is a Python package that names a `pace.plugins.Plugin` object under the `pace.commands` entry point.
+Pace lists the plugin's commands in `pace schema`, so the coach finds them and treats their writes like Garmin writes (dry run, then an explicit yes).
+A broken or clashing plugin is left out and never breaks pace.
 
 ## Contract
 
-1.
-Export a `typer.Typer` instance from a module in your package.
-2.
-Declare it in your `pyproject.toml`:
+The entry point names a `Plugin` object:
 
-   ```toml
-   [project.entry-points."pace.commands"]
-   hello = "myplugin.cli:app"
-   ```
+```toml
+[project.entry-points."pace.commands"]
+demo = "pace_demo.cli:plugin"
+```
 
-   `hello` becomes the subcommand name -- `pace hello ...`.
+1. The entry-point name is the plugin's name and its command group: `pace demo ...`.
+2. The name matches `^[a-z][a-z0-9-]*$`, differs from every built-in group or command, and is used by no other entry point (a name two entry points share refuses both).
+3. `Plugin(app, commands, extra={}, notes=None)` has four fields.
+   - `app` is a `typer.Typer`. Its group help is the `help=` of the app or its callback docstring, and must not be empty.
+   - `commands` is a list with one schema entry per leaf command of the app, and no other.
+   - `extra` is a dict of extra schema keys, shown under `plugins.<name>.extra` (for example `{"auth_required": "run `pace demo login`"}`, a hint for the coach about the login).
+   - `notes` is optional coach notes: a file, for example `resources.files("pace_demo") / "notes.md"`. It must exist.
 
-3.
-Reuse pace's infrastructure where applicable:
+Each entry in `commands` has these keys:
 
-   - `pace.api.safe_call(method, ...)` -- rate-limited Garmin client; returns `(ok, data, ApiError | None)`.
-   - `pace.commands._helpers.cached_call(method, *args, cache=, ttl=, tracker=)` -- cached call raising `PaceError`.
-   - `pace.envelope.run(command, args, work)` -- run an async `work() -> Result` and print the envelope.
-   - `pace.shape.apply(...)` -- prune, field selection, series bucketing.
-   - `pace.factory.FIELDS_OPT / BUCKET_OPT / RAW_OPT / NO_CACHE_OPT / FROM_OPT / TO_OPT / DAYS_OPT` -- the standard flags.
-   - `pace.factory.build_command(app, EndpointSpec(...))` -- declare an endpoint instead of writing a command.
+- `name` (required): a string starting with `"<plugin> "`, for example `"demo send"`.
+- `help` (required): a non-empty string.
+- `write` (required): true or false. A `write: true` command must have a `--dry-run` option.
+- `args` and `flags`: argument names upper-cased in order, and each option's long name (`--help` excluded). Pace fills them from the command when absent, and refuses the plugin when they differ from the command.
+- `local_write`: true when the command writes a local file only. Defaults to false.
+- `human_only`: true for a command the coach must never run, such as a login that asks for a password. Defaults to false.
+- `exportable` is always false: `true` is refused, so a plugin command never enters a dashboard recipe.
+- `plugin` is set by pace: a plugin that sets it is refused.
 
-Plugins must print nothing to stdout except through `pace.envelope`.
+Pace refuses a plugin (status `refused`) when:
+
+- its name is invalid, duplicated, or equal to a built-in command or group;
+- the entry point is not a `Plugin`;
+- the group help is empty;
+- `commands` is not a list, or an entry is invalid (see above);
+- the declared names differ from the leaf commands of the app, in either direction;
+- `notes` is set but not a file.
+
+A plugin that cannot be imported or built, or that raises while loading, is `failed`.
+Either way it is left out, and pace runs as if it were not installed.
+Its import-time `print` goes to stderr, never to stdout.
 
 ## Minimal example
 
+A `demo` plugin with one read and one write.
+
 ```toml
-# pyproject.toml
+# plugins/pace-demo/pyproject.toml
 [project]
-name = "pace-hello"
-dependencies = ["pace-cli", "typer"]
+name = "pace-demo"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = ["pace-cli"]
 
 [project.entry-points."pace.commands"]
-hello = "pace_hello.cli:app"
+demo = "pace_demo.cli:plugin"
+
+[tool.uv.sources]
+pace-cli = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pace_demo"]
 ```
 
 ```python
-# pace_hello/cli.py
+# plugins/pace-demo/src/pace_demo/cli.py
+from importlib import resources
+
 import typer
 
-from pace.envelope import Result, run
+from pace.envelope import PaceError, Result, run
+from pace.plugins import Plugin
+from pace.writes import DRY_RUN_OPT, run_call
 
-app = typer.Typer(help="Demo plugin.")
+app = typer.Typer(help="Demo plugin: say hello, and send a greeting.")
 
-@app.command("world")
-def world() -> None:
-    """One JSON envelope on stdout, like every other pace command."""
+
+@app.command("hello")
+def hello(name: str = typer.Argument("world")) -> None:
+    """Say hello (a read)."""
     async def work() -> Result:
-        return Result({"greeting": "hello from a pace plugin"})
+        return Result({"greeting": f"hello {name}"})
 
-    run("hello world", {}, work)
+    run("demo hello", {"name": name}, work)
+
+
+@app.command("send")
+def send(message: str = typer.Argument(...), dry_run: bool = DRY_RUN_OPT) -> None:
+    """Send a message to the demo service (a write)."""
+    async def work() -> Result:
+        async def call() -> dict:
+            if not message.strip():
+                raise PaceError("rejected", "the message is empty")
+            return {"id": 1}
+
+        return await run_call(call, resource="message", action="send", payload={"message": message},
+                              echo={"message": message}, id_of=lambda resp: resp["id"], dry_run=dry_run)
+
+    run("demo send", {"message": message, "dry_run": dry_run}, work)
+
+
+plugin = Plugin(
+    app=app,
+    commands=[
+        {"name": "demo hello", "help": "Say hello (a read).", "write": False},
+        {"name": "demo send", "help": "Send a message to the demo service. --dry-run shows the payload.",
+         "write": True},
+    ],
+    notes=resources.files("pace_demo") / "notes.md",
+)
 ```
 
-`typer.echo` / `print` would put bare text on stdout and break the one-JSON-document
-contract; use `pace.envelope.run` (or `pace.envelope.fail` for an error) instead.
+```markdown
+<!-- plugins/pace-demo/src/pace_demo/notes.md -->
+# demo
 
-After `pip install -e .`, the subcommand appears in `pace --help` and runs
-as `pace hello world`.
+Use `pace demo hello` to check the plugin is installed.
+`pace demo send` is an external write: show the `--dry-run` payload and wait for an explicit yes.
+```
 
-## Calling pace from a plugin
+Plugin commands print one JSON envelope on stdout through `pace.envelope.run`, like every other pace command.
+A bare `print` or `typer.echo` on stdout would break that contract.
 
-`pace.upload.upload_file(path, *, name=None, type_key=None, dry_run=False)` is an async function a plugin may call to put a FIT or GPX file on Garmin Connect.
-It returns the `data` dict of `pace activity upload` and raises `pace.envelope.PaceError` only before the upload lands.
+## What pace offers plugins
 
-## Error handling
+- `pace.envelope.run(command, args, work)` runs an async `work() -> Result` and prints the envelope.
+- `pace.envelope.fail(command, err)` prints an error envelope for a `PaceError` and exits.
+- `pace.envelope.Result` carries the data of a success.
+- `pace.envelope.PaceError(code, message, http=None, hint=None)` is the one error type. Raise it with the right code: `network` for a transport error (the coach checks with a read before it retries), `rejected` when the service refuses, `auth_required` with a `hint` that names the login to run. Anything else surfaces as `internal`.
+- `pace.writes.run_call(call, *, resource, action, payload, echo=None, id_of=None, dry_run)` runs one write. On a dry run it returns the payload and never calls `call`. Otherwise it awaits `call()`, lets a `PaceError` propagate, and returns the action, resource, id and echo. It has no rate limiter and no error mapping, and it does not invalidate the cache (call `pace.writes.invalidate(prefixes)` yourself after a write that changes cached Garmin data).
+- `pace.writes.DRY_RUN_OPT` is the shared `--dry-run` option.
+- `pace.plugins.data_dir(name)` is `$PACE_HOME/plugins/<name>/`, created with mode 0700.
+- `pace.plugins.secrets_dir(name)` is `<data_dir>/secrets`, mode 0700, holding a `.gitignore` of `*`, so a token kept there is never committed. In an athlete folder it sits next to the Garmin login.
+- `pace.upload.upload_file(path, *, name=None, type_key=None, dry_run=False)` is an async function that puts a FIT or GPX file on Garmin Connect. It returns the `data` of `pace activity upload` and raises `PaceError` only before the upload lands.
+- `pace.api.safe_call(method, ...)` is the rate-limited Garmin client. It returns `(ok, data, ApiError | None)`.
+- `pace.commands._helpers.cached_call(method, *args, cache=, ttl=, tracker=, key_prefix=)` is a cached Garmin read that raises `PaceError`. Pass `key_prefix=<your plugin name>` so your cache keys and TTL are your own.
 
-Load failures are logged through `pace.envelope.log` -- visible only with `--verbose`,
-so stdout and stderr both stay clean -- and never abort pace startup; the
-broken plugin is silently dropped from the command list.
-Make sure your top-level imports are cheap -- they run on every pace
-invocation.
+There is no versioned plugin API and no compatibility promise beyond this: first-party plugins are tested with pace.
+
+## Coach notes
+
+When `notes` is set, `pace schema <name>` returns its text as `plugins.<name>.notes`.
+The full `pace schema` carries only `has_notes`.
+The notes always match the installed plugin and need no file in the athlete folder.
+They never relax the coach's rule of a dry run and an explicit yes before a write.
+
+## First-party layout
+
+A plugin that ships in this repository is a uv workspace member:
+
+- `plugins/<package>/pyproject.toml` with `pace-cli = { workspace = true }` under `[tool.uv.sources]`;
+- `plugins/<package>/src/<module>/` with the code and `notes.md`;
+- `plugins/<package>/tests/` for its tests.
+
+To develop, run `uv sync --all-packages`, which installs every member into the repo venv.
+Before merging a plugin or a core change, run `uv sync --all-packages && .venv/bin/python -m pytest -q`.
+There is no CI, and `test_installed_plugins_load` is what catches a core change that breaks a first-party plugin.
+
+## Install and remove
+
+Install a first-party plugin together with pace:
+
+```bash
+uv tool install --python 3.14 git+https://github.com/gIsaak/pace \
+  --with "<pkg> @ git+https://github.com/gIsaak/pace#subdirectory=plugins/<pkg>"
+```
+
+The workspace source on `pace-cli` causes no conflict with this form.
+`uv tool upgrade pace-cli` keeps the `--with` plugin and reinstalls it from the same new commit as pace.
+
+To remove a plugin, reinstall without `--with`:
+
+```bash
+uv tool install --python 3.14 --force git+https://github.com/gIsaak/pace
+```
+
+Then delete `.pace/plugins/<name>/` (in the athlete folder) to drop the plugin's login and data.
+
+## Errors
+
+Load failures never reach stdout.
+`pace -v ...` logs each plugin that is not `loaded` on stderr, with its error.
+`pace schema` has a `plugins` block with one entry per installed entry point: `status` (`loaded`, `failed` or `refused`), `error`, `module`, and for loaded ones `extra` and `has_notes`.
+`pace schema <name>` shows that plugin's block, with its `notes`.
+Keep top-level imports cheap: they run on every pace invocation.
