@@ -59,11 +59,13 @@ RANGE_FLAGS = ["--from", "--to", "--days"]
 
 #: The write safety contract, shared by every mutating command.
 WRITES: dict[str, Any] = {
-    "dry_run": "--dry-run on every write: no network, data.payload = exact Garmin body; exceptions: zones push --dry-run makes one live read of the watch zones, payload {before, after, body}; requests apply --dry-run makes its validation reads (activity, gear list, activity gear, the day's weigh-ins), returns each request with status planned and the dry-run payloads in did, and writes neither Garmin nor its log",
-    "result": {"action": "create | delete | update | link | unlink",
-               "resource": "workout | weight | hydration | bp | activity_gear | activity_effort | hr_zones",
+    "dry_run": "--dry-run on every write: no network, data.payload = exact Garmin body; exceptions: zones push --dry-run makes one live read of the watch zones, payload {before, after, body}; activity upload --dry-run makes the reads its steps need (activity types when cold, one live activity list), payload {file, start, elapsed_s, sport, would, duplicate_of, steps}; requests apply --dry-run makes its validation reads (activity, gear list, activity gear, the day's weigh-ins), returns each request with status planned and the dry-run payloads in did, and writes neither Garmin nor its log",
+    "result": {"action": "create | delete | update | link | unlink | noop (activity upload: Garmin already has it)",
+               "resource": "workout | weight | hydration | bp | activity_gear | activity_effort | hr_zones | activity",
                "id": "Garmin-assigned id when the response carries one, else null",
                "echo": "the values you sent, for confirmation",
+               "upload": "activity upload adds start (UTC, Z), elapsed_s, sport, duplicate_of (Garmin id of the existing activity, else null), "
+                         "duplicate_by (overlap | garmin, on noop) and warnings[]; echo = {file, name, type}",
                "batch": "plan push/unpush return {results, done, failed}: results[] = {id, ok, action "
                         "(pushed | skipped | unpushed | noop; null when refused), steps, error, garmin, session}, "
                         "results[].steps[] = {step: delete | upload | schedule, payload, id}; "
@@ -74,7 +76,7 @@ WRITES: dict[str, Any] = {
     "idempotency": "Writes are not idempotent: a retry after an ambiguous failure duplicates the "
                    "workout/weigh-in/hydration. Verify with the matching read (workout list, "
                    "log weight list, log bp list) before retrying. gear link/unlink and activity effort set a "
-                   "state, so repeating them is harmless. "
+                   "state, so repeating them is harmless. A re-run of activity upload is safe: a file Garmin already has is a noop. "
                    "plan push skips unchanged pushed sessions (unless --force) and records every landed id. "
                    "requests apply skips a request its applied log ($PACE_HOME/requests-applied.jsonl) holds as applied, "
                    "and adds no weigh-in when the day already has a manual one within 100 g.",
@@ -108,6 +110,9 @@ STATIC_COMMANDS: list[dict[str, Any]] = [
     {"name": "activity effort", "help": "Set perceived exertion and/or feel on one activity; only the given field(s) are sent.",
      "keyed": "id", "args": ["ACTIVITY_ID"], "flags": ["--rpe", "--feel", "--dry-run"], "default_fields": [],
      "series": [], "ttl_s": 0, "write": True},
+    {"name": "activity upload", "help": "Upload one FIT or GPX file (FILE) unless Garmin already has the activity (a live list overlapping it by half the shorter span, same sport family or either side other; Garmin's own 409 also counts): a duplicate returns action noop with duplicate_of. Then sets the name (--name, else a GPX track name), the type (--type, else a GPX track type) and, for GPX, switches the elevation source back to the device. A GPX file with no known type needs --type. Once Garmin has the id, later failures are data.warnings. --dry-run makes the reads (activity types when cold, one live activity list) and writes nothing.",
+     "keyed": "none", "args": ["FILE"], "flags": ["--name", "--type", "--dry-run"], "default_fields": [], "series": [],
+     "ttl_s": 0, "write": True},
     {"name": "activity splits", "help": "Laps / splits of one activity.", "keyed": "id", "args": ["ACTIVITY_ID"],
      "flags": SHAPE_FLAGS, "default_fields": [], "series": [], "ttl_s": 86400},
     {"name": "activity hr-zones", "help": ZONE_TIME_HELP.format(what="HR", n="five", unit="bpm"), "keyed": "id",
@@ -281,7 +286,7 @@ def build_schema(group: str | None) -> dict[str, Any]:
         "limits": LIMITS,
         "global_flags": GLOBAL_FLAGS,
         "notes": NOTES,
-        "groups": {**GROUPS, "activity": "Workouts and activity history; set effort (RPE/feel) on one activity.", "auth": "Authentication.",
+        "groups": {**GROUPS, "activity": "Workouts and activity history; set effort (RPE/feel) on one activity; upload a FIT or GPX file.", "auth": "Authentication.",
                    "cache": "Local cache.", "config": "User configuration.",
                    "workout": "Structured workouts: list, show, push, schedule, delete.",
                    "log": "Health logs written to Garmin Connect.",

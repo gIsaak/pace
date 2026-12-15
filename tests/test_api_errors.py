@@ -495,3 +495,60 @@ def test_failed_token_login_ends_the_budget(failing_login, exc, code) -> None:
         first, second = _two_calls()
     assert first[2].code == code and second[2].code == "deferred"
     assert b.stopped == code and len(logins) == 1
+
+
+class _SpyLimiter(RateLimiter):
+    def __init__(self) -> None:
+        super().__init__(min_interval=0.0)
+        self.acquired = 0
+
+    async def acquire(self, *args, **kwargs):
+        self.acquired += 1
+        return await super().acquire(*args, **kwargs)
+
+
+@pytest.fixture
+def sentinel_api(monkeypatch) -> object:
+    api = object()
+    monkeypatch.setattr("pace.api.get_api", lambda: api)
+    monkeypatch.setattr("pace.api.limiter", RateLimiter(min_interval=0.0))
+    return api
+
+
+@pytest.mark.asyncio
+async def test_safe_call_callable_gets_client(sentinel_api) -> None:
+    seen = []
+
+    def fn(api, *args, **kwargs):
+        seen.append((api, args, kwargs))
+        return "done"
+
+    assert await safe_call(fn, 1, k=2) == (True, "done", None)
+    assert seen == [(sentinel_api, (1,), {"k": 2})]
+
+
+@pytest.mark.asyncio
+async def test_safe_call_callable_409_is_rejected(sentinel_api) -> None:
+    def fn(api):
+        raise _garth_http_error(409, '{"message": "Duplicate Activity"}')
+
+    ok, _, err = await safe_call(fn)
+    assert not ok and err is not None and (err.code, err.http) == ("rejected", 409)
+
+
+@pytest.mark.asyncio
+async def test_safe_call_callable_500_classified(sentinel_api) -> None:
+    def fn(api):
+        raise _garth_http_error(500)
+
+    ok, _, err = await safe_call(fn)
+    assert not ok and err is not None
+    assert err.code == classify_http(500, "").code and err.http == 500
+
+
+@pytest.mark.asyncio
+async def test_safe_call_callable_takes_slot(monkeypatch, sentinel_api) -> None:
+    spy = _SpyLimiter()
+    monkeypatch.setattr("pace.api.limiter", spy)
+    assert (await safe_call(lambda api: 1))[0] is True
+    assert spy.acquired == 1

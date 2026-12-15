@@ -12,3 +12,4 @@ wheels/
 /your_data
 /.superpowers
 /chart-*.png
+.DS_Store

@@ -156,24 +156,51 @@ Documented in `pace schema` and the skill; never repeated per response.
 
 ### Writes
 
-Fifteen commands mutate Garmin Connect: `workout push`, `workout schedule`, `workout delete`, `log weight add`, `log weight delete`, `log hydration`, `log bp add`, `log bp delete`, `gear link`, `gear unlink`, `activity effort`, `plan push`, `plan unpush`, `zones push`, `requests apply`.
+Sixteen commands mutate Garmin Connect: `workout push`, `workout schedule`, `workout delete`, `log weight add`, `log weight delete`, `log hydration`, `log bp add`, `log bp delete`, `gear link`, `gear unlink`, `activity effort`, `activity upload`, `plan push`, `plan unpush`, `zones push`, `requests apply`.
 Every one of them takes `--dry-run`; `pace schema` marks each with `"write": true` and lists them under `data.writes`.
 
-`--dry-run` makes no network call, with two exceptions that read but write nothing: `zones push --dry-run` makes one live read of the watch zones (never the cache; with `--sport cycling` one live read per set, HR zones and power zones), because the body is built on it, and `requests apply --dry-run` makes the reads its checks need (Page requests below).
+`--dry-run` makes no network call, with three exceptions that read but write nothing:
+`zones push --dry-run` makes one live read of the watch zones (never the cache; with `--sport cycling` one live read per set, HR zones and power zones), because the body is built on it.
+`requests apply --dry-run` makes the reads its checks need (Page requests below).
+`activity upload --dry-run` makes the reads its steps need (the activity types when the cache is cold, one live activity list, never the cache).
 It returns `{"dry_run": true, "payload": ...}`: the exact call pace will make, so a caller can inspect precisely what would be sent before committing to it.
-The payload shape depends on the command: `workout push` shows the full Garmin workout body; `workout schedule` and `workout delete` show `{"path": ..., "json": ...}` (delete has no body); the `log` commands and `gear link`/`gear unlink` show `{"method": ..., ...arguments}` for the garminconnect call; `activity effort` shows `{"path": ..., "json": ...}` like `workout schedule`; `zones push` shows `{"before", "after", "body"}`, per set with `--sport cycling` (see Zones below); `requests apply` returns one result per request with the dry-run payloads of its writes in `did` (Page requests below).
+The payload shape depends on the command: `workout push` shows the full Garmin workout body; `workout schedule` and `workout delete` show `{"path": ..., "json": ...}` (delete has no body); the `log` commands and `gear link`/`gear unlink` show `{"method": ..., ...arguments}` for the garminconnect call; `activity effort` shows `{"path": ..., "json": ...}` like `workout schedule`; `activity upload` shows `{"file", "start", "elapsed_s", "sport", "would": "upload"|"skip", "duplicate_of", "steps"}`, each step `{"step": "upload"|"update"|"elevation", "path", "json"|"form"}` (the upload step shows `form: {"file": <name>}`, the update and elevation paths `{id}` for the id the upload would return, the elevation step `"conditional": true`); `zones push` shows `{"before", "after", "body"}`, per set with `--sport cycling` (see Zones below); `requests apply` returns one result per request with the dry-run payloads of its writes in `did` (Page requests below).
 
 `--date D` on `log weight add` and `log bp add` timestamps the entry at 12:00 local time of D, not midnight, so a day's entry cannot land in the neighbouring day once Garmin converts it to GMT.
 `log hydration` and the two deletes take a plain date (`cdate`) instead.
 
-Without `--dry-run`, a successful write returns `{"action": "create"|"delete"|"update"|"link"|"unlink", "resource": "workout"|"weight"|"hydration"|"bp"|"activity_gear"|"activity_effort"|"hr_zones"|"cycling_zones", "id": <Garmin-assigned id, or null when the response carries none>, "echo": <the values you sent>}`.
+Without `--dry-run`, a successful write returns `{"action": "create"|"delete"|"update"|"link"|"unlink"|"noop", "resource": "workout"|"weight"|"hydration"|"bp"|"activity_gear"|"activity_effort"|"hr_zones"|"cycling_zones"|"activity", "id": <Garmin-assigned id, or null when the response carries none>, "echo": <the values you sent>}`.
 `gear link` and `gear unlink` return `link`/`unlink` on `activity_gear`; `activity effort` returns `update` on `activity_effort`; `zones push` returns `update` on `hr_zones` (`cycling_zones` with `--sport cycling`); all four have `id: null`.
 A failed write raises the same error envelope as a read (`docs/CONTRACT.md` error table above); no partial-success shape exists for a single write.
 `zones push --sport cycling` makes up to two writes (HR zones, then power zones): when the second fails after the first landed, the error message says which set was written.
-`plan push` and `plan unpush` are batches with their own result shape (see Plan below), and so is `requests apply` (Page requests below).
+`activity upload` has its own result (Activity upload below).
+`plan push` and `plan unpush` are batches with their own result shape (see Plan below).
+`requests apply` is a batch too (Page requests below).
 
 Deletes are limited to workouts, weigh-ins and blood-pressure readings; activities and other resources are never deleted through `pace`.
-The only activity edits are gear links and perceived effort; no other activity field is ever written.
+The only activity edits are gear links, perceived effort, and the name, type and elevation source of an activity pace just uploaded; no other activity field is ever written.
+
+#### Activity upload
+
+`activity upload FILE [--name TEXT] [--type KEY] [--dry-run]` uploads one `.fit` or `.gpx` file (matched case-insensitively) unless Garmin already has the activity.
+A missing path, a directory, another extension (`.tcx` included), an unreadable file, one shorter than 60 s, a GPX file with no known type and no `--type`, or an unknown `--type` is `bad_args` before any upload.
+Times in the file become UTC; a time without a zone is UTC.
+`--type` is a Garmin type key (`cycling`, `virtual_ride`, `running`, ...); a GPX file otherwise takes its `trk/type`.
+`--name` sets the activity name; a GPX file otherwise takes its `trk/name`.
+The duplicate check reads one live activity list from the day before the file's start to the day after its end.
+The file is a duplicate when a Garmin activity overlaps its time span by at least half of the shorter span and the sport families match or either side is `other`.
+Garmin's own 409 (already uploaded) is a duplicate too, never an error, and so is a success reply whose only entries are failures naming an existing activity id; a success reply with failures and no id at all is `rejected` with Garmin's messages, before any cache is dropped.
+After the upload pace sets the name and type with one `PUT`, and for GPX switches the elevation source back to the device when Garmin applied its correction (the toggle is sent only while `elevationCorrected` is true, so a re-run cannot switch it back on; a reply without the flag is a warning, never a silent skip).
+
+Result: `{"action": "create", "resource": "activity", "id": <new id or null>, "echo": {"file", "name", "type"}, "start", "elapsed_s", "sport", "duplicate_of": null, "warnings": [...]}`.
+`start` is UTC ISO 8601 with `Z`, `sport` is pace's family (`running`, `cycling`, ...), `echo.type` the Garmin type key set or null.
+A duplicate is the same with `action: "noop"`, `id: null`, `duplicate_of` the Garmin id (null when a 409 named none) and `duplicate_by` `overlap` (the list) or `garmin` (409).
+Once Garmin has returned the activity, nothing fails the command: a failed name, type or elevation step is a `warnings` entry on an `ok` envelope.
+When Garmin accepts the file but sends no id and the list does not show it, `id` is null with a warning to check `pace activity list`.
+The activity list and activity reads inside the flow are live and stored nowhere.
+The activity types come from the 30-day cache.
+A successful upload drops the cached activity lists and the activity's own keys.
+Python callers use `pace.upload.upload_file`, which raises `PaceError` only before the upload lands.
 
 `activity effort ID [--rpe 1-10] [--feel LABEL]` sends only the given field(s) inside `summaryDTO`.
 Garmin stores RPE x10 and feel in steps of 25:
@@ -202,6 +229,7 @@ A cache failure during that invalidation is logged (`--verbose`) and ignored: th
 
 Creating writes are not idempotent: a retry after an ambiguous failure duplicates the workout/weigh-in/hydration.
 `gear link`, `gear unlink` and `activity effort` set a state, so repeating them is harmless.
+A re-run of `activity upload` is safe too: a file Garmin already has is a `noop`, so a re-run is also the recovery after a `network` error on the upload, which may have landed.
 Verify with the matching read (`workout list`, `log weight list`, `log bp list`) before retrying.
 `requests apply` guards its own retries: its applied log skips a request applied before, and `weight.add` writes nothing when the day already has a manual weigh-in within 100 g.
 The `network` and `rate_limited` hints say so too, since both otherwise read as "retry once".

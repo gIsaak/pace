@@ -6,21 +6,19 @@ import io
 import json
 import os
 import stat
-import struct
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from fitdecode.utils import compute_crc
 
 from pace import fit
 from pace.api import ApiError
 from pace.cache import CacheTracker
 from pace.envelope import PaceError
+from tests.fitenc import encode_fit, fit_ts
 
 FIXTURE = Path(__file__).parent / "fixtures" / "fit_rr_small.json"
-FIT_EPOCH = 631065600  # 1989-12-31T00:00:00Z
 
 
 @pytest.fixture(autouse=True)
@@ -31,27 +29,6 @@ def _home(tmp_path, monkeypatch):
 
 def messages() -> list[tuple[str, dict]]:
     return [(n, f) for n, f in json.loads(FIXTURE.read_text())["messages"]]
-
-
-# --- a minimal FIT encoder (synthetic files only) ---
-
-def encode_fit(msgs: list[tuple[int, list[tuple[int, int, str, object]]]]) -> bytes:
-    """msgs: (global message number, [(field number, base type, struct format, value)])."""
-    body = b""
-    for gnum, fields in msgs:
-        body += struct.pack("<BBBHB", 0x40, 0, 0, gnum, len(fields))
-        for num, base, fmt, _ in fields:
-            body += struct.pack("<BBB", num, struct.calcsize("<" + fmt), base)
-        body += b"\x00" + b"".join(
-            struct.pack("<" + fmt, *(v if isinstance(v, tuple) else (v,))) for _, _, fmt, v in fields)
-    header = struct.pack("<BBHI4s", 14, 0x20, 2132, len(body), b".FIT")
-    header += struct.pack("<H", compute_crc(header))
-    out = header + body
-    return out + struct.pack("<H", compute_crc(out))
-
-
-def fit_ts(iso: str) -> int:
-    return int(datetime.fromisoformat(iso).timestamp()) - FIT_EPOCH
 
 
 def synthetic_fit(*, with_hrv: bool = True) -> bytes:
