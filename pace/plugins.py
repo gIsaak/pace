@@ -28,11 +28,15 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from importlib.metadata import EntryPoint, entry_points
 from importlib.resources.abc import Traversable
+from pathlib import Path
 from typing import Any, Literal
 
 import click
 import typer
 import typer.main
+
+from pace import config
+from pace.envelope import PaceError
 
 _GROUP = "pace.commands"
 _NAME = re.compile(r"[a-z][a-z0-9-]*")
@@ -178,3 +182,28 @@ def load_plugins(app: typer.Typer, eps: Iterable[Any] | None = None) -> None:
             except BaseException as err:  # noqa: BLE001 -- a broken plugin must never end pace
                 status, error = "failed", f"{type(err).__name__}: {err}"
         STATUSES.append(PluginStatus(ep.name, status, error, ep.value))
+
+
+def data_dir(name: str) -> Path:
+    """$PACE_HOME/plugins/<name>, created (mode 0700) on every call."""
+    d = config.PACE_HOME / "plugins" / name
+    d.mkdir(parents=True, exist_ok=True)
+    d.chmod(0o700)  # mkdir's mode is cut by the umask
+    return d
+
+
+def secrets_dir(name: str) -> Path:
+    """<data_dir>/secrets (mode 0700) holding a `.gitignore` of `*`, so a secret there is never committed."""
+    d = data_dir(name) / "secrets"
+    d.mkdir(exist_ok=True)
+    d.chmod(0o700)
+    ignore = d / ".gitignore"
+    if ignore.is_symlink():
+        raise PaceError("internal", f"refusing to write through a symlink: {ignore}")
+    try:
+        with open(ignore, "x") as f:
+            f.write("*\n")
+    except FileExistsError:
+        if ignore.is_symlink():  # raced into place after the check
+            raise PaceError("internal", f"refusing to write through a symlink: {ignore}") from None
+    return d

@@ -3,6 +3,8 @@ JSON envelope on stdout."""
 
 import dataclasses
 import json
+import shutil
+import subprocess
 from importlib.metadata import entry_points
 
 import pytest
@@ -11,7 +13,7 @@ from typer.main import get_command
 from typer.testing import CliRunner
 
 import pace.cli
-from pace import envelope, plugins
+from pace import config, envelope, plugins
 from pace.plugins import Plugin, load_plugins
 from tests.plugin_fakes import FakeEP, attached, demo_plugin
 
@@ -368,3 +370,40 @@ def test_recipe_refuses_plugin_command() -> None:
     raw = {"version": 1, "datasets": [{"id": "d", "command": "demo show", "columns": {"a": "x"}}]}
     with pytest.raises(envelope.PaceError, match="not exportable"):
         parse_recipe(raw, commands)
+
+
+def test_data_and_secrets_dirs(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "PACE_HOME", tmp_path)
+    d = plugins.data_dir("demo")
+    s = plugins.secrets_dir("demo")
+    assert d == tmp_path / "plugins" / "demo"
+    assert s == d / "secrets"
+    assert d.stat().st_mode & 0o777 == 0o700
+    assert s.stat().st_mode & 0o777 == 0o700
+    assert (s / ".gitignore").read_text() == "*\n"
+    (s / ".gitignore").write_text("*\n# kept\n")
+    assert plugins.secrets_dir("demo") == s
+    assert (s / ".gitignore").read_text() == "*\n# kept\n"
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git missing")
+def test_secrets_ignored_by_git(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "PACE_HOME", tmp_path)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    s = plugins.secrets_dir("demo")
+    (s / "token.json").write_text("{}")
+    r = subprocess.run(["git", "check-ignore", "-q", "plugins/demo/secrets/token.json"], cwd=tmp_path)
+    assert r.returncode == 0
+
+
+def test_secrets_gitignore_symlink_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "PACE_HOME", tmp_path)
+    target = tmp_path / "victim.txt"
+    target.write_bytes(b"keep")
+    s = tmp_path / "plugins" / "demo" / "secrets"
+    s.mkdir(parents=True)
+    (s / ".gitignore").symlink_to(target)
+    with pytest.raises(envelope.PaceError) as e:
+        plugins.secrets_dir("demo")
+    assert e.value.code == "internal"
+    assert target.read_bytes() == b"keep"
