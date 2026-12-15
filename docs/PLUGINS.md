@@ -139,7 +139,10 @@ A bare `print` or `typer.echo` on stdout would break that contract.
 - `pace.envelope.PaceError(code, message, http=None, hint=None)` is the one error type. Raise it with the right code. Anything else surfaces as `internal`.
   - `network` for a transport error. The envelope hint is "Transient. Retry once after a few seconds. For writes, verify with the matching read before retrying", and the coach retries once, and for a write first checks with the matching read that it did not land.
   - `rejected` when the service refused the input. The coach reads the reason, fixes the input, and never retries unchanged.
-  - `auth_required` when the plugin's own login is missing or rejected, for example `PaceError("auth_required", "Demo login expired", hint="Ask the user to run `pace demo login`.")`. The coach asks the user to run the login the hint names. Mark the login command `human_only`.
+  - `auth_required` when the plugin's own login is missing or rejected, for example ``PaceError("auth_required", "Demo login expired", hint="Ask the user to run `pace demo login`.")``.
+    The coach asks the user to run the login the hint names.
+    Mark the login command `human_only`.
+  - Pass your own `hint=` for `rejected` and `not_found` too, as for `auth_required`: the default hints name Garmin.
 - `pace.writes.run_call(call, *, resource, action, payload, echo=None, id_of=None, dry_run)` runs one write. On a dry run it returns the payload and never calls `call`. Otherwise it awaits `call()`, lets a `PaceError` propagate, and returns the action, resource, id and echo. It has no rate limiter and no error mapping, and it does not invalidate the cache (call `pace.writes.invalidate(prefixes)` yourself after a write that changes cached Garmin data).
 - `pace.writes.DRY_RUN_OPT` is the shared `--dry-run` option.
 - `pace.plugins.data_dir(name)` is `$PACE_HOME/plugins/<name>/`, created with mode 0700.
@@ -152,6 +155,7 @@ There is no versioned plugin API and no compatibility promise beyond this: first
 
 ## Coach notes
 
+`pace auth status` lists the loaded plugins under `plugins`, which is how the coach learns at session start that an extension is installed.
 When `notes` is set, `pace schema <name>` returns its text as `plugins.<name>.notes`.
 The full `pace schema` carries only `has_notes`.
 The notes always match the installed plugin and need no file in the athlete folder.
@@ -187,7 +191,7 @@ To remove a plugin, reinstall without `--with`:
 uv tool install --python 3.14 --force git+https://github.com/gIsaak/pace
 ```
 
-Then delete `.pace/plugins/<name>/` (in the athlete folder) to drop the plugin's login and data.
+Then delete `$PACE_HOME/plugins/<name>/` (`.pace/` in an athlete folder, `~/.pace/` outside one) to drop the plugin's login and data.
 
 ## Errors
 
