@@ -290,6 +290,53 @@ def test_nested_group_names() -> None:
     assert plugins.LOADED["demo"].commands[0]["flags"] == ["--dry-run"]
 
 
+def _nested_app(**callback_kw) -> typer.Typer:
+    """A `demo workout push` app whose `workout` group gets `callback_kw` passed to its callback."""
+    app = typer.Typer(help="Nested.", rich_markup_mode=None)
+    workout = typer.Typer(help="Workouts.")
+    workout.command("push")(lambda: None)
+    workout.command("list")(lambda: None)
+    app.add_typer(workout, name="workout", **callback_kw)
+    return app
+
+
+NESTED = [{"name": "demo workout push", "help": "Push.", "write": False},
+          {"name": "demo workout list", "help": "List.", "write": False}]
+
+
+def _root_callback_app(*, invoke: bool = False, option: bool = False) -> typer.Typer:
+    app = _two_command_app(help="Demo.", invoke_without_command=invoke)
+    if option:
+        @app.callback()
+        def cb(fast: bool = typer.Option(False, "--fast")) -> None:
+            """Demo."""
+    return app
+
+
+def _workout_callback(fast: bool = typer.Option(False, "--fast")) -> None:
+    """Workouts."""
+
+
+@pytest.mark.parametrize(("make", "commands", "group"), [
+    pytest.param(lambda: _root_callback_app(invoke=True), TWO, "'demo'", id="root-invoke-without-command"),
+    pytest.param(lambda: _root_callback_app(option=True), TWO, "'demo'", id="root-option"),
+    pytest.param(lambda: _nested_app(invoke_without_command=True), NESTED, "'demo workout'",
+                 id="nested-invoke-without-command"),
+    pytest.param(lambda: _nested_app(callback=_workout_callback), NESTED, "'demo workout'", id="nested-option"),
+])
+def test_group_callback_that_can_run_refused(make, commands, group) -> None:
+    """A group callback runs outside any declared command, so it may not run alone or take parameters."""
+    _load(FakeEP("demo", lambda: _with_app(make(), commands)))
+    status = _status()
+    assert status.status == "refused" and f"group {group}" in status.error
+    assert not plugins.LOADED
+
+
+def test_nested_group_without_callback_options_loads() -> None:
+    _load(FakeEP("demo", lambda: _with_app(_nested_app(), NESTED)))
+    assert _status().status == "loaded"
+
+
 def test_verbose_logs_statuses_on_stderr_only(monkeypatch) -> None:
     monkeypatch.setattr(envelope, "VERBOSE", False)
     runner = CliRunner()

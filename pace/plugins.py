@@ -89,6 +89,12 @@ def _leaves(cmd: click.Command, path: str) -> dict[str, click.Command]:
     return {path: cmd}
 
 
+def _groups(cmd: click.Command, path: str) -> dict[str, click.Group]:
+    if not isinstance(cmd, click.Group):
+        return {}
+    return {path: cmd} | {k: v for name, sub in cmd.commands.items() for k, v in _groups(sub, f"{path} {name}").items()}
+
+
 def leaf_names(app: typer.Typer, prefix: str) -> set[str]:
     """Every leaf command of `app` as `"<prefix> <path>"`. Walks `get_group`, not `get_command`: the latter
     collapses an app with one command and no callback into that bare command, losing its name."""
@@ -144,6 +150,11 @@ def _check(name: str, plugin: Any, builtins: set[str]) -> Loaded:
         raise _Refused("the app has no help (Typer(help=...) or a callback docstring)")
     if not isinstance(plugin.commands, list):
         raise _Refused("commands is not a list")
+    for path, g in _groups(group, name).items():  # a group callback runs outside every declared command
+        if g.invoke_without_command:
+            raise _Refused(f"group {path!r} has invoke_without_command=True: it would run without a declared command")
+        if params := [p.name for p in g.params if not (isinstance(p, click.Option) and _long_name(p) == "--help")]:
+            raise _Refused(f"group {path!r} takes parameters {params}: a group callback may only take --help")
     leaves = _leaves(group, name)
     commands = [_entry(name, e, leaves) for e in plugin.commands]
     declared = [c["name"] for c in commands]
