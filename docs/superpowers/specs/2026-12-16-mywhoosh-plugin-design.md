@@ -27,6 +27,7 @@ MyWhoosh is a plugin, not core: it rests on an unofficial API that can change wi
 - **Sync asks each time, one yes per check-in.** No standing permission: sync follows the same "yes before every write" rule as everything else.
 - **The check-in keeps the MyWhoosh profile in line with pace**: FTP against pace's cycling FTP, weight against the latest Garmin weigh-in; any update goes into the same check-in dry run and the same yes. Weight is off at 0.1 kg. Nothing changes the MyWhoosh weight except the coach (on a yes) or the athlete.
 - **Login is token only, like Garmin.** The athlete runs `pace mywhoosh login`; only the token and the plugin's device id are stored; the password never touches disk. The token lasts 15 days; then the athlete logs in again.
+- **Moving a ride between destinations previews as one step (option A).** A pushed, not yet ridden session can move from Garmin to MyWhoosh (rain) or back (the sun comes out); its date and workout stay, only `pushed_to` changes. The move is two writes (unpush where it is, push to the other destination), but the push's dry run does not refuse a session that sits on the other destination: it shows the full preview and marks the move with `moves_from`, so the coach shows one preview and asks one yes. Rejected: a `--move` option on `mywhoosh push` doing both steps in one command, because under approach C core cannot call the plugin, so it would only work in one direction.
 - **Workouts are cleaned up after the ride**, so free-account slots never run out: the plugin deletes a session's MyWhoosh workout once it has been ridden or its day has passed, inside the check-in yes. Unpush and moves delete it too.
 
 ## Goals
@@ -128,15 +129,26 @@ Each refusal names the command that fixes it: `pace plan unpush ID` for Garmin, 
 - Status changes (`plan set --status`): same rule as for a Garmin push; only skipped or done, and only once the date is past.
 - `plan remove`: refuses a session on a plugin.
 - `plan new`: refuses while a session is on a plugin with a date (or `pushed_as.date`) today or later; `garmin_horizon` covers both destinations.
-- `plan push`: refuses a session on a plugin.
+- `plan push`: refuses a session on a plugin; its dry run instead reports `moves_from: "<plugin>"` and the full preview (moves, below).
 - `plan unpush`: refuses a session on a plugin, except with `--forget` (below).
 - `pace.matching` is unchanged: a MyWhoosh ride carries no Garmin workout id, so it matches by date and sport family.
 
 **Plugin no longer installed.** `pace plan unpush ID --forget` clears `remote` and `pushed_as` locally and resets the status to `planned`, only for a session whose plugin is not loaded; it is a `local_write` with `--dry-run`, and its result warns that the remote objects were left in place. (My call: without it, uninstalling the plugin would freeze those sessions.)
 
+### Moves between destinations
+
+A move is: unpush where the session is, then push to the other destination.
+
+- Garmin to MyWhoosh: `pace plan unpush ID`, then `pace mywhoosh push ID`.
+- MyWhoosh to Garmin: `pace mywhoosh unpush ID`, then `pace plan push ID`.
+
+Preview: the coach runs the unpush dry run and the push dry run. The push dry run does not refuse a session on the other destination; its per-session result carries `moves_from` and everything a normal dry run shows (for MyWhoosh: converted workout, calendar entry, FTP, slots, and that the token is valid; for Garmin: the workout payload). So every check except the network itself has run before the yes.
+Run: on the yes, unpush, then push. A real push still refuses a session on the other destination, so the order is enforced.
+If the push fails after the unpush (in practice only a network or server error), the session is left `planned` with nothing pushed, the plan says so, and the coach tells the athlete and offers to retry.
+
 ### Core: functions for plugins (`pace.plan`)
 
-- `check_pushable(data, sid, plugin, today)`: the shared refusals before any remote call: session missing, past, skipped or done, sport not pushable by this plugin, no workout, or on another destination (Garmin or another plugin). A session already on this plugin is allowed (re-push). Returns the session or raises `PaceError`.
+- `check_pushable(data, sid, plugin, today, *, dry_run)`: the shared refusals before any remote call: session missing, past, skipped or done, sport not pushable by this plugin, no workout, or on another destination (Garmin or another plugin). A session already on this plugin is allowed (re-push). On a dry run, a session on another destination is not refused: the function returns it with `moves_from` set to that destination. Returns the session (and `moves_from`) or raises `PaceError`.
 - `mark_pushed(sid, plugin, ids, *, snapshot, scheduled)`: records `remote` and `pushed_as`; sets `status: "pushed"` only when `scheduled` is true (workout and calendar entry both exist), as the Garmin push does. Also used to update ids later (cleanup sets `workout_id` to null without touching the status).
 - `clear_pushed(sid, plugin)`: clears `remote` and `pushed_as` and resets the status to `planned`.
 
@@ -229,7 +241,7 @@ The plugin ships coach notes (`Plugin(notes=...)`), read through `pace schema my
 
 - When planning a ride, ask indoor or outdoor; push outdoor with `pace plan push`, indoor with `pace mywhoosh push`. `pushed_to` shows where a session is.
 - A stale session is re-pushed to where it already is.
-- Moving a ride (rain): unpush from where it is, push to the other destination; show both dry runs and ask one yes.
+- Moving a ride (rain, or the sun comes out): run the unpush and push dry runs, show them as one move (`moves_from`), ask one yes, then unpush and push. If the push fails, say the session is now on neither and offer to retry.
 - **Check-in**, when the plugin is loaded: `pace mywhoosh status` (warn when `renew_soon`), `pace mywhoosh sync --dry-run`, `pace mywhoosh profile`; show new rides, cleanup, profile drift and re-pushes together; one yes; then run `profile set` first (so re-pushes use the new FTP), then `sync`, then the re-pushes.
 - `auth_required` from MyWhoosh drops only MyWhoosh for the session and passes the hint to the athlete (the generic plugin rule).
 - After a push or unpush, record it in the diary as for Garmin pushes.
@@ -274,6 +286,7 @@ Do these at the start of the build, before the code that depends on them:
 ## Calls made (open to correction)
 
 - `pace plan unpush ID --forget` for sessions whose plugin is gone.
+- `moves_from` is reported only by dry runs; the real push keeps refusing, so a move always unpushes first.
 - Warmup and cooldown power ranges become ramps; other ranges their midpoint.
 - HR-target steps become free ride with an on-screen HR message; distance steps convert to time at the nominal ride speed; open steps refuse the push.
 - Calendar entries at 18:00 local time.
