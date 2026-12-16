@@ -341,3 +341,11 @@ Batch rule (existing `planpush._finish`, kept): when every session fails and no 
 - [ ] **Step 3:** Reads: `pace mywhoosh profile show`, `pace mywhoosh sync --dry-run` (expected: the existing rides are duplicates).
 - [ ] **Step 4:** On yes: a throwaway cycling session for tomorrow (`pace plan add`), `pace mywhoosh push ID --dry-run`, push; the athlete checks it in the app; `pace mywhoosh unpush ID`; `pace plan remove ID`; credits back to 10.
 - [ ] **Step 5:** Record the results in a "Live results" section at the end of this plan (no personal values); commit `docs(plan): MyWhoosh live smoke results`.
+
+## Live results (2026-12-16, each write on the athlete's yes)
+
+- Device id reused from the design-session check: `pace mywhoosh login` (run by the athlete from the athlete folder) succeeded with no new approval email; `status` showed a 15-day token, `renew_soon: false`, no hint.
+- `profile show`: both FTP and weight out of sync with pace. `profile set`: dry run listed exactly the two paths; the real write changed only `FtpPlayer` (whole watts, written as a float) and `Weight`; re-read confirmed; `profile show` then reported both in sync.
+- `sync --dry-run`: every MyWhoosh ride on the account reported `would_skip`, each matched to its Garmin activity; no cleanup.
+- Push of a throwaway session (warmup ramp, 2 x (interval with note, cadence free ride), cooldown ramp): dry run showed the planned watts exactly at the MyWhoosh FTP and an 18:00 local calendar entry; the real push recorded `pushed_to: mywhoosh` with workout id, task id and FTP; `mywhoosh unpush` deleted the task, then the workout (confirmed absent); `plan remove` dropped the session; credits back to 10, no custom workouts left.
+- Not exercised live: a real ride upload through `sync` (all rides were already on Garmin) and cleanup after a ridden session.
