@@ -159,6 +159,28 @@ A `sys.exit` in a plugin command that has not printed an envelope becomes one `i
 
 There is no versioned plugin API and no compatibility promise beyond this: first-party plugins are tested with pace.
 
+## Plugins that push plan sessions
+
+A plugin that puts plan sessions on a remote service (a second destination next to Garmin) records them in the plan.
+The plan keeps the state, so its checks cover the plugin's sessions too.
+
+- A session has `remote`: `null`, or `{"plugin": "<name>", "active": bool, "ids": {...}}`. `active` is true while the plugin holds something on the remote side for the session (for example a workout using a slot); the plugin sets it false once cleanup has freed everything. `ids` is whatever the plugin needs to find and delete its objects. `remote` and `garmin` are never both set. Pace does not let `plan add` or `plan set` change it.
+- A remote push reuses `pushed_as` and `status: "pushed"`, as a Garmin push does. `plan show` and `plan status` add `pushed_to` per session: `"garmin"`, the plugin name, or `null`.
+- `plan push`, `plan unpush`, `plan remove`, `plan new` and status changes refuse a session on a plugin and name the plugin's own command in the hint. The `plan push` dry run instead reports `moves_from: "<plugin>"`, so a move between destinations is previewed.
+- `pace plan unpush ID --forget` clears `remote` and `pushed_as` locally and sets the status back to `planned`, only for a session whose plugin is not loaded (gone or failed). It is a `local_write` with `--dry-run`, and it leaves the remote objects in place. The coach runs it only on the athlete's explicit decision.
+
+Plugins use three functions of `pace.plan`:
+
+- `check_pushable(data, sid, plugin, *, sports, today, dry_run)` runs the shared refusals before any remote call (session missing, past, skipped or done, wrong sport, no workout, on another destination). A session already on this plugin passes (a re-push). On a dry run a session on another destination passes with `moves_from` set.
+- `mark_pushed(sid, plugin, ids, *, active, snapshot=None, status=None)` records `remote`; sets `pushed_as` when `snapshot` is given and `status` when given; `None` leaves it unchanged.
+- `clear_pushed(sid, plugin)` clears `remote` and `pushed_as` and resets the status to `planned`.
+
+Hold core's push lock (`planpush.push_lock()`) for a whole push, unpush or cleanup, and save state after each remote step, so a failure halfway leaves the plan accurate.
+Save an id before the call that creates the remote object, so a lost answer never orphans it.
+
+The `mywhoosh` plugin (`plugins/pace-mywhoosh/`) is the worked example: it pushes cycling sessions to MyWhoosh as custom workouts and calendar entries, syncs MyWhoosh rides to Garmin Connect through `pace.upload.upload_file`, and keeps the MyWhoosh FTP and weight in line with pace.
+Its design is in `docs/superpowers/specs/2026-12-16-mywhoosh-plugin-design.md`.
+
 ## Coach notes
 
 `pace auth status` lists the loaded plugins under `plugins`, which is how the coach learns at session start that an extension is installed.
@@ -179,6 +201,15 @@ The root `pyproject.toml` sets `testpaths = ["tests", "plugins"]`, so a plain `p
 Run plugin tests from the repo root (`.venv/bin/python -m pytest -q plugins/<package>` for one plugin), so the root `conftest.py` keeps installed plugins out of the run.
 An `__init__.py` in `plugins/<package>/tests/` would make that folder a second `tests` package, which clashes with the core one and stops collection.
 Without it, each test module is imported by its file name, so give test files names no other plugin uses (e.g. `test_<package>_cli.py`).
+
+A plugin's test `conftest.py` should guard against real accounts and the network, with an autouse fixture that:
+
+- points `pace.config.PACE_HOME` and `pace.config.CACHE_DB` into `tmp_path` and sets `pace.config.FOLDER` to `None`;
+- makes `pace.api.get_api` raise `AssertionError`, so no test reaches Garmin;
+- replaces the plugin's one HTTP function with a fake that raises on a call no test routed;
+- turns every module-level `_sleep` into a no-op.
+
+Use synthetic data only.
 
 To develop, run `uv sync --all-packages`, which installs every member into the repo venv.
 Before merging a plugin or a core change, run `uv sync --all-packages && .venv/bin/python -m pytest -q`.

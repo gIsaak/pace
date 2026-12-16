@@ -81,3 +81,27 @@ def test_status_and_logout_commands(http) -> None:
         assert dry["data"]["dry_run"] is True and auth.status()["logged_in"]
         done = _one(r.invoke(pace.cli.app, ["mywhoosh", "logout"]).stdout)
         assert done["ok"] is True and not auth.status()["logged_in"]
+
+
+def test_notes_cover_checkin_and_moves() -> None:
+    import re
+
+    notes = (Path(cli.__file__).parent / "notes.md").read_text(encoding="utf-8")
+    for word in ("pace mywhoosh status", "sync --dry-run", "profile show", "profile set", "push", "unpush",
+                 "repush", "moves_from", "renew_soon", "--forget"):
+        assert word in notes, word
+    assert notes.index("profile set") < notes.index("sync", notes.index("profile set")) < notes.index(
+        "re-push", notes.index("profile set")), "check-in order: profile set, sync, re-push"
+    with attached(FakeEP("mywhoosh", lambda: plugin)):
+        out = _one(CliRunner().invoke(pace.cli.app, ["schema", "mywhoosh"]).stdout)
+    declared = {c["name"]: c for c in out["data"]["commands"]}
+    for span in re.findall(r"`(pace mywhoosh [^`]+)`", notes):
+        words = span.split()[2:]
+        parts = [w for w in words if not w.startswith("-")]
+        cands = [f"mywhoosh {' '.join(parts[:k])}" for k in (2, 1)]
+        entry = next((declared[c] for c in cands if c in declared), None)
+        assert entry is not None, span
+        allowed = set(entry.get("flags") or []) | {"--dry-run", "--help"}
+        for w in words:
+            if w.startswith("--"):
+                assert w in allowed, (span, w, allowed)

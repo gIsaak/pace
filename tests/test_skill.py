@@ -442,3 +442,10 @@ def test_session_start_asks_about_the_folder_before_login_and_intake():
     intake = lines.index(_line_with(lines, "Empty data is normal", "Intake"))
     assert folder < login < intake, (folder, login, intake)
     assert "in place of the login message" in lines[folder]
+
+
+def test_skill_mentions_push_destinations():
+    text = SKILL.read_text()
+    assert "pushed_to" in text and "moves_from" in text
+    assert len(text.splitlines()) <= 250
+    assert "pace mywhoosh" not in text
