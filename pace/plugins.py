@@ -84,6 +84,11 @@ LOADED: dict[str, Loaded] = {}
 STATUSES: list[PluginStatus] = []
 
 
+def installed_not_loaded(name: str) -> bool:
+    """The plugin is installed but did not load (its status is `failed` or `refused`)."""
+    return any(s.name == name and s.status != "loaded" for s in STATUSES)
+
+
 class _Refused(Exception):
     """A plugin breaks a rule; the message says which (the first one found)."""
 
@@ -283,11 +288,8 @@ def data_dir(name: str) -> Path:
     return d
 
 
-def secrets_dir(name: str) -> Path:
-    """<data_dir>/secrets (mode 0700) holding a `.gitignore` of `*`, so a secret there is never committed."""
-    d = data_dir(name) / "secrets"
-    d.mkdir(exist_ok=True)
-    d.chmod(0o700)
+def ensure_gitignore(d: Path) -> None:
+    """Write a `.gitignore` of `*` in `d` once, never through a symlink (refused with `internal`)."""
     ignore = d / ".gitignore"
     if ignore.is_symlink():
         raise PaceError("internal", f"refusing to write through a symlink: {ignore}")
@@ -297,4 +299,12 @@ def secrets_dir(name: str) -> Path:
     except FileExistsError:
         if ignore.is_symlink():  # raced into place after the check
             raise PaceError("internal", f"refusing to write through a symlink: {ignore}") from None
+
+
+def secrets_dir(name: str) -> Path:
+    """<data_dir>/secrets (mode 0700) holding a `.gitignore` of `*`, so a secret there is never committed."""
+    d = data_dir(name) / "secrets"
+    d.mkdir(exist_ok=True)
+    d.chmod(0o700)
+    ensure_gitignore(d)
     return d

@@ -573,6 +573,15 @@ def test_forget_clears_session_of_missing_plugin() -> None:
     assert s["remote"] is None and s["status"] == "planned" and s["pushed_as"] is None
 
 
+def test_plan_unpush_past_plugin_session_gets_the_plugin_hint(fake_api) -> None:
+    (sid,) = _add(_s("2026-11-10"))
+    _on_plugin(sid)
+    with pytest.raises(PaceError) as e:
+        asyncio.run(planpush.unpush_sessions([sid], dry_run=True, today=TODAY))
+    assert e.value.code == "bad_args" and f"pace mywhoosh unpush {sid}" in e.value.hint
+    assert "Garmin calendar" not in (e.value.hint or "")
+
+
 def test_forget_refuses_loaded_plugin_and_garmin(fake_api) -> None:
     a, b, c = _add(_s(), _s("2026-11-19"), _s("2026-11-20"))
     _on_plugin(a)
@@ -585,6 +594,30 @@ def test_forget_refuses_loaded_plugin_and_garmin(fake_api) -> None:
         _forget([b], loaded={"mywhoosh"})
     assert e.value.code == "bad_args" and e.value.hint == f"pace mywhoosh unpush {b}"
     assert _session(b)["remote"] is not None
+
+
+def test_forget_refuses_plugin_installed_but_not_loaded(monkeypatch) -> None:
+    from pace import plugins
+    (sid,) = _add(_s())
+    _on_plugin(sid)
+    monkeypatch.setattr(plugins, "STATUSES", [plugins.PluginStatus("mywhoosh", "failed", "boom", "x:y")])
+    with pytest.raises(PaceError) as e:
+        _forget([sid])
+    assert e.value.code == "bad_args" and "did not load" in e.value.message
+    assert "pace -v" in e.value.hint and "uninstall" in e.value.hint
+    assert _session(sid)["remote"] is not None
+    monkeypatch.setattr(plugins, "STATUSES", [plugins.PluginStatus("mywhoosh", "refused", "no", "x:y")])
+    with pytest.raises(PaceError):
+        _forget([sid], dry_run=True)
+
+
+def test_forget_help_states_the_rule() -> None:
+    res = runner.invoke(app, ["schema", "plan"])
+    assert "only if the athlete decides" in res.stdout
+    from typer.main import get_command
+    unpush = get_command(app).commands["plan"].commands["unpush"]
+    help_text = " ".join(p.help for p in unpush.params if getattr(p, "help", None) and "--forget" in p.opts)
+    assert "only if the athlete decides" in help_text and "stay on that service" in help_text
 
 
 def test_plan_unpush_forget_cli(fake_api, monkeypatch) -> None:

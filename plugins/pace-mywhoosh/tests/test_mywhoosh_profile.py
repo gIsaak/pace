@@ -218,3 +218,49 @@ def test_set_writes_ftp_as_whole_number_float(wh, pace_values) -> None:
     run(profile.set_profile(ftp=None, weight_kg=None, dry_run=False, today=TODAY))
     sent = json.loads(wh.puts[1]["PlayerData"])["PlayerDataStruct"]["PlayerPersonalStruct"]["FtpPlayer"]
     assert isinstance(sent, float) and sent == 262.0
+
+
+def test_set_reads_again_just_before_the_put(wh, pace_values, monkeypatch) -> None:
+    pace_values["ftp"], pace_values["grams"] = 262, 68400
+    events: list[str] = []
+    real_read, real_put, real_weight = client.player_data, client.put_player_data, profile.latest_weight_kg
+
+    def read(sess):
+        events.append("read")
+        return real_read(sess)
+
+    def put(sess, record):
+        events.append("put")
+        return real_put(sess, record)
+
+    async def weight(today):
+        events.append("garmin")
+        return await real_weight(today)
+
+    monkeypatch.setattr(client, "player_data", read)
+    monkeypatch.setattr(client, "put_player_data", put)
+    monkeypatch.setattr(profile, "latest_weight_kg", weight)
+    run(profile.set_profile(ftp=None, weight_kg=None, dry_run=False, today=TODAY))
+    assert events.index("put") == len(events) - 3                     # put, read-back, read after the wait
+    assert events[events.index("put") - 1] == "read"                  # nothing between the read and the PUT
+    assert events.index("garmin") < events.index("put") - 1
+
+
+def test_set_waits_and_reads_again(wh, pace_values, monkeypatch) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(profile, "_sleep", lambda s: sleeps.append(s))
+    run(profile.set_profile(ftp=255, weight_kg=None, dry_run=False, today=TODAY))
+    assert sleeps == [2]
+
+
+def test_set_detects_values_changed_back_by_the_app(wh, pace_values, monkeypatch) -> None:
+    old = copy.deepcopy(client.player_data(auth.session()))
+
+    def app_reverts(seconds):
+        wh.stored = copy.deepcopy(old)   # the open app writes its own copy over ours
+
+    monkeypatch.setattr(profile, "_sleep", app_reverts)
+    with pytest.raises(PaceError) as e:
+        run(profile.set_profile(ftp=255, weight_kg=None, dry_run=False, today=TODAY))
+    assert e.value.code == "internal" and "changed them back" in e.value.message
+    assert "app" in e.value.hint

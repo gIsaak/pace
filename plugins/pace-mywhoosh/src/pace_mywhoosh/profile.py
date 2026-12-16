@@ -1,10 +1,13 @@
 """MyWhoosh profile: FTP and weight against pace's, and the one write that changes them.
 
 `set_profile` reads the whole player record, changes only the two paths below, writes it back whole, reads it
-again and checks that exactly those two leaves changed.
+again and checks that exactly those two leaves changed. The record is read once more right before the write (no
+other call in between, so an app write cannot be reverted for long) and once more after a short wait, to catch
+the MyWhoosh app writing its own copy back.
 """
 
 import copy
+import time
 from datetime import date, timedelta
 from typing import Any
 
@@ -17,6 +20,8 @@ WEIGHT_TOLERANCE_KG = 0.1
 FTP_RANGE = (50, 600)
 WEIGHT_RANGE = (30, 250)
 WEIGH_IN_DAYS = 90
+SETTLE_S = 2
+_sleep = time.sleep
 FTP_PATH = ("PlayerDataStruct", "PlayerPersonalStruct", "FtpPlayer")
 WEIGHT_PATH = ("PlayerDataStruct", "PlayerProfileStruct", "Weight")
 
@@ -157,7 +162,8 @@ async def set_profile(*, ftp: float | None, weight_kg: float | None, dry_run: bo
     result = {"changed": changed, "repush": _repush(today, target), "dry_run": dry_run}
     if dry_run or not wanted:
         return result
-    new = copy.deepcopy(before)
+    current = client.player_data(sess)  # read and PUT adjacent: nothing else runs in between
+    new = copy.deepcopy(current)
     for path, value in wanted.items():
         node = new
         for key in path[:-1]:
@@ -168,7 +174,7 @@ async def set_profile(*, ftp: float | None, weight_kg: float | None, dry_run: bo
     client.put_player_data(sess, new)
     after = client.player_data(sess)
     expected = {_dotted(p) for p in wanted}
-    stray = sorted(_diff(before, after) - expected)
+    stray = sorted(_diff(current, after) - expected)
     missed = sorted(_dotted(p) for p, v in wanted.items() if _leaf(after, p) != v)
     if stray or missed:
         parts = []
@@ -178,4 +184,10 @@ async def set_profile(*, ftp: float | None, weight_kg: float | None, dry_run: bo
             parts.append("requested fields not written: " + ", ".join(missed))
         raise PaceError("internal", "MyWhoosh profile write check failed; " + "; ".join(parts),
                         hint="Check the profile in the MyWhoosh app before retrying.")
+    _sleep(SETTLE_S)
+    later = client.player_data(sess)
+    if any(_leaf(later, p) != v for p, v in wanted.items()):
+        raise PaceError("internal", "MyWhoosh changed them back after the write: FTP or weight no longer hold the written values",
+                        hint="The MyWhoosh app is probably open and wrote its own copy. Close it and run "
+                             "`profile set` again.")
     return result

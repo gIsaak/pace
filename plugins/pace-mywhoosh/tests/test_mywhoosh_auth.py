@@ -1,4 +1,5 @@
 import json
+import os
 import shlex
 import stat
 import time
@@ -154,3 +155,43 @@ def test_renew_soon_is_under_three_days(http, monkeypatch) -> None:
     assert auth.status()["renew_soon"] is False
     monkeypatch.setattr(auth.time, "time", lambda: exp - 3 * 86400 + 60)
     assert auth.status()["renew_soon"] is True
+
+
+def test_write_secret_refuses_a_symlinked_temp_file(tmp_path) -> None:
+    target = tmp_path / "victim"
+    target.write_text("keep")
+    path = tmp_path / "secret"
+    path.with_name("secret.tmp").symlink_to(target)
+    with pytest.raises(PaceError) as e:
+        auth._write_secret(path, "token")
+    assert e.value.code == "internal" and target.read_text() == "keep" and not path.exists()
+
+
+def test_write_secret_replaces_a_stale_temp_file(tmp_path) -> None:
+    path = tmp_path / "secret"
+    stale = path.with_name("secret.tmp")
+    stale.write_text("old")
+    stale.chmod(0o644)
+    auth._write_secret(path, "token")
+    assert path.read_text() == "token" and stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert not stale.exists()
+
+
+def test_write_secret_opens_exclusive_and_no_follow(tmp_path, monkeypatch) -> None:
+    flags = []
+    real = os.open
+    monkeypatch.setattr(os, "open", lambda p, f, *a: flags.append(f) or real(p, f, *a))
+    auth._write_secret(tmp_path / "secret", "token")
+    want = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
+    assert flags and flags[0] & want == want and not flags[0] & os.O_TRUNC
+
+
+def test_data_dir_gitignore_refuses_a_symlink(tmp_path) -> None:
+    target = tmp_path / "victim"
+    target.write_text("keep")
+    ignore = data_dir() / ".gitignore"
+    ignore.unlink()
+    ignore.symlink_to(target)
+    with pytest.raises(PaceError) as e:
+        data_dir()
+    assert e.value.code == "internal" and target.read_text() == "keep"

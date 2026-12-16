@@ -314,13 +314,55 @@ def test_unsyncable_ride_does_not_pin_window(wh, up) -> None:
 
 
 def test_permanent_errors_are_unsyncable(wh, up) -> None:
+    """Only errors about the file from Garmin's upload step end a ride at once."""
     Rides(wh.http, [ride("c", TODAY - timedelta(days=1)), ride("b", TODAY - timedelta(days=2)),
                     ride("a", TODAY - timedelta(days=3))])
     up.answers["a"] = [PaceError("rejected", "Garmin refused the file")]
-    up.answers["b"] = [PaceError("endpoint_unavailable", "gone")]
+    up.answers["b"] = [PaceError("bad_args", "ride.fit: too short")]
     up.answers["c"] = [PaceError("rate_limited", "slow down")]
     out = _sync()
     assert [r["outcome"] for r in out["rides"]] == ["unsyncable", "unsyncable", "failed"]
+
+
+def test_garmin_endpoint_unavailable_counts_one_strike(wh, up) -> None:
+    Rides(wh.http, [ride("a", TODAY - timedelta(days=3))])
+    up.answers["a"] = [PaceError("endpoint_unavailable", "a passing 403")]
+    out = _sync()
+    assert out["rides"][0]["outcome"] == "failed"
+    assert _synced()["rides"]["a"]["outcome"] == "failed" and _synced()["rides"]["a"]["failures"] == 1
+    assert _sync()["rides"][0]["outcome"] == "uploaded"
+
+
+def test_mywhoosh_rejected_on_link_step_counts(wh, up) -> None:
+    rides = Rides(wh.http, [ride("a", TODAY - timedelta(days=3))])
+    rides.link_answer = lambda fid: resp(400, json={"message": "nope"})
+    out = _sync()
+    assert out["rides"][0]["outcome"] == "failed" and out["rides"][0]["error"]["code"] == "rejected"
+    assert _synced()["rides"]["a"]["failures"] == 1
+    _sync()
+    out = _sync()
+    assert out["rides"][0]["outcome"] == "unsyncable" and _synced()["rides"]["a"]["failures"] == 3
+
+
+def test_since_retries_unsyncable_ride_as_a_reset(wh, up) -> None:
+    rides = Rides(wh.http, [ride("a", TODAY - timedelta(days=3))])
+    up.answers["a"] = [PaceError("bad_args", "ride.fit: too short")]
+    assert _sync()["rides"][0]["outcome"] == "unsyncable"
+    rides.links.clear()
+    assert _sync()["rides"] == [] and rides.links == []   # a plain sync leaves it alone
+    out = _sync(since=TODAY - timedelta(days=5))
+    assert rides.links == ["a"] and out["rides"][0]["outcome"] == "uploaded"
+    assert _synced()["rides"]["a"]["outcome"] == "uploaded"
+
+
+def test_since_resets_failure_count_of_unsyncable_ride(wh, up) -> None:
+    Rides(wh.http, [ride("a", TODAY - timedelta(days=3))])
+    up.answers["a"] = [PaceError("internal", "odd")] * 4
+    for _ in range(3):
+        _sync()
+    assert _synced()["rides"]["a"]["outcome"] == "unsyncable"
+    out = _sync(since=TODAY - timedelta(days=5))
+    assert out["rides"][0]["outcome"] == "failed" and _synced()["rides"]["a"]["failures"] == 1
 
 
 def test_ride_failing_three_syncs_becomes_unsyncable(wh, up) -> None:

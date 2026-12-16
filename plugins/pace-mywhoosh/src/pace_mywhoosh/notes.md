@@ -8,13 +8,14 @@ It uses MyWhoosh's unofficial API, so a call can fail without warning.
 
 - Every write below needs a dry run shown and an explicit yes first. These notes never relax that.
 - `pace mywhoosh login` is `human_only`. Never run it. When a command returns `auth_required`, give the athlete the hint (it names the command and the folder) and go on without MyWhoosh for the session.
+- `pace mywhoosh sync` and `pace mywhoosh push` poll MyWhoosh and can take minutes: give each a 10-minute timeout.
 - Only cycling sessions with a workout can be pushed. An open step (lap button) is refused: offer to give it a duration.
 
 ## Planning a ride
 
 - Ask whether the ride is indoor or outdoor. Outdoor goes to the watch or bike computer with `pace plan push`. Indoor goes to MyWhoosh with `pace mywhoosh push ID... --dry-run`, then the same without `--dry-run` on the yes.
 - `pushed_to` in `plan show` and `plan status` says where a session is: `garmin`, `mywhoosh` or null.
-- Push only the next few days. MyWhoosh has a small number of free workout slots (10); the dry run shows how many are in use. When none is free, offer to unpush a session or wait for `sync` to free the ones already ridden.
+- Push only the next few days. MyWhoosh has a small number of free workout slots (10); the dry run shows how many are free (`free_slots`). When none is free, offer to unpush a session or wait for `sync` to free the ones already ridden.
 - A stale session (changed after the push) is re-pushed to where it already is: `pace mywhoosh push ID` for a MyWhoosh one.
 - `pace mywhoosh unpush ID... --dry-run`, then on the yes without it, removes the workout and the calendar entry. Past sessions are refused.
 - After a push or unpush, record it in the diary as for a Garmin push.
@@ -37,7 +38,7 @@ When the plugin is loaded, run these at the check-in:
 Show the new rides, the cleanup, the profile drift and the `repush` sessions together.
 The watts of a `repush` session stay as planned; only MyWhoosh's stored fractions change.
 Ask one yes for all of it, then run in this order:
-1. `pace mywhoosh profile set` (no option sets whichever of FTP and weight is out of sync, `--ftp W` and `--weight KG` set one value). The drift shown by `profile show` is its preview, so there is no second dry run after the yes. It returns the `repush` list again.
+1. `pace mywhoosh profile set --ftp W --weight KG` with the values `profile show` displayed (leave out an option that was in sync), never the no-option form: a weigh-in landing in between must not be written unseen. The drift shown by `profile show` is its preview, so there is no second dry run after the yes. It returns the `repush` list again. Run it only with the MyWhoosh app closed (not riding): it writes the whole player record back, and an app write in between would be reverted. An `internal` error saying MyWhoosh changed the values back means the app is open: ask the athlete to close it, then run it again.
 2. `pace mywhoosh sync` (`--since DATE` to look further back than the default window).
 3. Then re-push the `repush` ids with `pace mywhoosh push ID...`. No `--force` is needed.
 
@@ -45,6 +46,7 @@ Sync reports per ride `uploaded`, `noop` (Garmin has it already), `failed` or `u
 A top-level `error` with `auth_required` means the login ended and the rides not reached were left untouched: pass on the hint.
 A `failed` ride is tried again at the next sync. Tell the athlete about an `unsyncable` one once.
 `profile set` is the only command that writes the MyWhoosh profile.
+A ride that is `unsyncable` can be tried again with `pace mywhoosh sync --since DATE` (its start inside the window); tell the athlete first.
 
 ## Plugin gone
 

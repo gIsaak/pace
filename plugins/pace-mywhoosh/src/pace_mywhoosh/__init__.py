@@ -11,9 +11,7 @@ NAME = "mywhoosh"
 def data_dir() -> Path:
     """The plugin's data folder (`$PACE_HOME/plugins/mywhoosh`), with a `.gitignore` of `*` written once."""
     d = plugins.data_dir(NAME)
-    ignore = d / ".gitignore"
-    if not ignore.exists():
-        ignore.write_text("*\n", encoding="utf-8")
+    plugins.ensure_gitignore(d)
     return d
 
 

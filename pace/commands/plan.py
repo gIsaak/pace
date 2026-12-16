@@ -280,9 +280,9 @@ def push(ids: list[int] = typer.Argument(..., metavar="ID..."),
 
 @app.command("unpush")
 def unpush(ids: list[int] = typer.Argument(..., metavar="ID..."), dry_run: bool = DRY_RUN_OPT,
-           forget: bool = typer.Option(False, "--forget", help="Only for sessions on a plugin that is no longer "
-                                       "installed or no longer loads: clear the record locally; its workout "
-                                       "stays on that service.")) -> None:
+           forget: bool = typer.Option(False, "--forget", help="Clear the record locally, only if the athlete "
+                                       "decides the plugin is gone for good (it must not be installed): its "
+                                       "workouts and slots stay on that service.")) -> None:
     """Delete the sessions' workouts from Garmin; the sessions stay, planned."""
     async def work() -> Result:
         if forget:

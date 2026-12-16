@@ -13,7 +13,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from pace import plan, store
+from pace import plan, plugins, store
 from pace.envelope import PaceError
 from pace.sports import PUSHABLE
 from pace.workoutwrites import delete_spec, schedule_spec, upload_spec
@@ -193,14 +193,14 @@ async def _push_one(sid: int, *, dry_run: bool, force: bool, today: date) -> dic
 async def _unpush_one(sid: int, *, dry_run: bool, today: date) -> dict[str, Any]:
     s = _find(plan.load(), sid)
     res = _result(sid, s)
+    where = plan.pushed_to(s) if s is not None else None
+    if where not in (None, "garmin"):  # before the past-session rule, which speaks of the Garmin calendar
+        return {**res, "ok": False, "error": _err(PaceError(
+            "bad_args", f"session {sid} is pushed to {where}", hint=plan.unpush_hint([s])))}
     refused = _refusal(s, sid, today, push=False)
     if refused is not None:
         return {**res, "ok": False, "error": _err(refused)}
     assert s is not None
-    where = plan.pushed_to(s)
-    if where not in (None, "garmin"):
-        return {**res, "ok": False, "error": _err(PaceError(
-            "bad_args", f"session {sid} is pushed to {where}", hint=plan.unpush_hint([s])))}
     if s["garmin"] is None:
         return {**res, "action": "noop"}
     res["action"] = "unpushed"
@@ -265,6 +265,11 @@ def _forget_one(sid: int, *, dry_run: bool, today: date, loaded: set[str]) -> di
         return {**res, "ok": False, "error": _err(PaceError(
             "bad_args", f"plugin {where} is loaded; --forget would orphan its workout",
             hint=f"pace {where} unpush {sid}"))}
+    if plugins.installed_not_loaded(where):
+        return {**res, "ok": False, "error": _err(PaceError(
+            "bad_args", f"plugin {where} is installed but did not load; --forget would orphan its workout",
+            hint="Fix the plugin first (see `pace -v` or the `plugins` block of `pace schema`), or uninstall "
+                 "it, then --forget applies."))}
     remote = copy.deepcopy(s["remote"])
     if not dry_run:
         res["session"] = plan.clear_pushed(sid, where)

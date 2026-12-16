@@ -331,6 +331,24 @@ def test_remove_refuses_plugin_session() -> None:
     assert len(d["sessions"]) == 2
 
 
+def test_inactive_plugin_session_can_be_removed_and_marked() -> None:
+    d = _fresh()
+    s = _plugin_session(d)
+    s["remote"]["active"] = False          # cleanup freed its remote objects
+    assert plan.set_session(d, s["id"], {"status": "skipped"}, today=TODAY)["status"] == "skipped"
+    assert plan.remove_sessions(d, [s["id"]]) == [s] and d["sessions"] == []
+
+
+def test_active_plugin_session_is_still_refused_for_remove_and_status() -> None:
+    d = _fresh()
+    s = _plugin_session(d)
+    with pytest.raises(PaceError):
+        plan.set_session(d, s["id"], {"status": "skipped"}, today=TODAY)
+    with pytest.raises(PaceError):
+        plan.remove_sessions(d, [s["id"]])
+    assert len(d["sessions"]) == 1
+
+
 def test_unpush_hint_offers_forget_when_plugin_not_loaded(monkeypatch) -> None:
     from pace import plugins
     s = {"id": 3, "garmin": None, "remote": REMOTE}
@@ -339,6 +357,22 @@ def test_unpush_hint_offers_forget_when_plugin_not_loaded(monkeypatch) -> None:
     monkeypatch.setattr(plugins, "LOADED", {"mywhoosh": object()})
     hint = plan.unpush_hint([s])
     assert "--forget" not in hint and "pace mywhoosh unpush 3" in hint
+
+
+def test_forget_suffix_carries_the_rule(monkeypatch) -> None:
+    from pace import plugins
+    monkeypatch.setattr(plugins, "LOADED", {})
+    monkeypatch.setattr(plugins, "STATUSES", [])
+    hint = plan.unpush_hint([{"id": 3, "garmin": None, "remote": REMOTE}])
+    assert "only if the athlete decides mywhoosh is gone for good" in hint
+    assert "pace plan unpush 3 --forget" in hint and "stay on that service" in hint
+
+
+def test_forget_not_offered_for_plugin_that_failed_to_load(monkeypatch) -> None:
+    from pace import plugins
+    monkeypatch.setattr(plugins, "LOADED", {})
+    monkeypatch.setattr(plugins, "STATUSES", [plugins.PluginStatus("mywhoosh", "failed", "boom", "x:y")])
+    assert "--forget" not in plan.unpush_hint([{"id": 3, "garmin": None, "remote": REMOTE}])
 
 
 def test_new_plan_refuses_future_plugin_session() -> None:

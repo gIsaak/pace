@@ -97,9 +97,19 @@ def pushed_to(s: dict[str, Any]) -> str | None:
 
 
 def _forget_suffix(plugin: str, ids: list[int]) -> str:
-    if plugin in plugins.LOADED:
+    if plugin in plugins.LOADED or plugins.installed_not_loaded(plugin):
         return ""
-    return f" (or, if {plugin} is gone for good, pace plan unpush {' '.join(map(str, ids))} --forget)"
+    return (f" (or, only if the athlete decides {plugin} is gone for good: pace plan unpush "
+            f"{' '.join(map(str, ids))} --forget; its workouts and slots stay on that service)")
+
+
+def holds_remote(s: dict[str, Any]) -> bool:
+    """The session has a pushed workout that is still out there: on Garmin, or on a plugin that has not
+    freed it yet (`remote.active`). A plugin session whose cleanup freed everything holds nothing."""
+    where = pushed_to(s)
+    if where is None:
+        return False
+    return where == "garmin" or (s.get("remote") or {}).get("active") is not False
 
 
 def unpush_hint(sessions: list[dict[str, Any]]) -> str:
@@ -164,7 +174,7 @@ def _validate(data: dict[str, Any], s: dict[str, Any], today: date, status_chang
             raise _bad(f"status cannot be set to {s['status']!r}; one of {', '.join(SETTABLE_STATUSES)}")
         # A past session may still be marked skipped or done: its workout can no longer be unpushed.
         past = s["date"] < today.isoformat()
-        if pushed_to(s) is not None and not (past and s["status"] in ("skipped", "done")):
+        if holds_remote(s) and not (past and s["status"] in ("skipped", "done")):
             raise _bad("session has a pushed workout; its status can only become skipped or done once its "
                        "date is past", hint=unpush_hint([s]))
     if s["status"] == "done" and date.fromisoformat(s["date"]) > today:
@@ -235,7 +245,7 @@ def set_session(data: dict[str, Any], session_id: int, changes: dict[str, Any],
 
 def remove_sessions(data: dict[str, Any], ids: list[int]) -> list[dict[str, Any]]:
     found = [_find(data, i) for i in dict.fromkeys(ids)]
-    pushed = [s for s in found if pushed_to(s) is not None]
+    pushed = [s for s in found if holds_remote(s)]
     if pushed:
         raise _bad(f"session(s) {', '.join(str(s['id']) for s in pushed)} have a pushed workout; nothing removed",
                    hint=unpush_hint(pushed))

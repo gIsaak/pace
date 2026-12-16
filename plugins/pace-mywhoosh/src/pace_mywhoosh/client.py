@@ -5,6 +5,7 @@ Shape errors name the call and never echo a response value.
 
 import io
 import json
+import re
 import time
 import uuid
 import zipfile
@@ -28,6 +29,7 @@ ACTIVITIES_URL = f"{RIDER_URL}/activities"
 DOWNLOAD_URL = f"{RIDER_URL}/download-activity-file"
 
 ZIP_RETRIES = 6
+_TASK_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")  # an opaque id (the live ones are hex); never a path or query
 ZIP_RETRY_S = 2
 POLL_ATTEMPTS = 23
 POLL_EVERY_S = 2.0
@@ -158,7 +160,10 @@ def create_task(sess: Session, body: dict[str, Any]) -> str:
 
 
 def delete_task(sess: Session, task_id: str) -> bool:
-    """True when deleted, False when MyWhoosh says it is already gone."""
+    """True when deleted, False when MyWhoosh says it is already gone. The id goes into the URL, so it is checked."""
+    if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+        raise PaceError("internal", "MyWhoosh calendar entry delete refused: the recorded task id is not valid",
+                        hint="The plan's record of this session is damaged; delete the entry in the MyWhoosh app.")
     try:
         http.call("DELETE", f"{TASK_URL}/{task_id}", token=sess.token, what="MyWhoosh calendar entry delete")
     except PaceError as exc:

@@ -24,8 +24,10 @@ from pace_mywhoosh import NAME, auth, client, data_dir, http
 FIRST_WINDOW_DAYS = 30
 SYNCED = "synced.json"
 MAX_FAILED_SYNCS = 3
-PERMANENT = ("bad_args", "rejected", "endpoint_unavailable")
-COUNTED = ("internal", "not_found")  # errors about the ride itself; only these count toward MAX_FAILED_SYNCS
+# Errors about the file from Garmin's upload step end a ride at once; `endpoint_unavailable` (Garmin returns it
+# for a passing 403) and anything from the MyWhoosh link/fetch steps only count toward MAX_FAILED_SYNCS.
+PERMANENT = ("bad_args", "rejected")
+COUNTED = ("internal", "not_found", "endpoint_unavailable")
 GONE = "no longer listed on MyWhoosh"
 DONE = ("uploaded", "noop", "unsyncable")
 FIT_NAME = "mywhoosh-ride.fit"
@@ -111,8 +113,10 @@ class _Pass:
     reached: datetime | None  # the oldest start listed; None when no ride was listed
 
 
-def _list_new(sess: auth.Session, record: dict[str, Any], window: datetime, warnings: list[str]) -> _Pass:
+def _list_new(sess: auth.Session, record: dict[str, Any], window: datetime, warnings: list[str],
+              retry_unsyncable: bool = False) -> _Pass:
     """List rides newest first until `totalPages`, an empty page, or a page reaching past the window."""
+    done = tuple(o for o in DONE if not (retry_unsyncable and o == "unsyncable"))
     found: dict[str, tuple[Any, dict[str, Any], datetime]] = {}
     seen: set[str] = set()
     oldest: datetime | None = None
@@ -132,7 +136,7 @@ def _list_new(sess: auth.Session, record: dict[str, Any], window: datetime, warn
             if start < window:
                 older = True
                 continue
-            if record["rides"].get(str(fid), {}).get("outcome") not in DONE:
+            if record["rides"].get(str(fid), {}).get("outcome") not in done:
                 found.setdefault(str(fid), (fid, item, start))
         if not data["results"] or page >= data["totalPages"]:
             complete = True
@@ -216,11 +220,14 @@ def _download(sess: auth.Session, fid: Any) -> bytes:
     raise AssertionError("unreachable")
 
 
-async def _upload(sess: auth.Session, tmp: Path, fid: Any, title: str | None, dry_run: bool) -> dict[str, Any]:
+async def _upload(sess: auth.Session, tmp: Path, fid: Any, title: str | None, dry_run: bool,
+                  stage: list[str]) -> dict[str, Any]:
+    """Download then upload one ride; `stage` is `["mywhoosh"]` until Garmin's upload step starts."""
     raw = _download(sess, fid)
     path = tmp / FIT_NAME
     try:
         path.write_bytes(raw)
+        stage[0] = "garmin"
         return await pace.upload.upload_file(path, name=title, dry_run=dry_run)
     finally:
         path.unlink(missing_ok=True)
@@ -244,17 +251,18 @@ async def _sync_ride(sess: auth.Session, tmp: Path, record: dict[str, Any], fid:
     attempts = (before.get("attempts") if _num(before.get("attempts")) else 0) + 1
     failures = before.get("failures") if _num(before.get("failures")) else 0
     reason = None
+    stage = ["mywhoosh"]
     try:
-        res = await _upload(sess, tmp, fid, entry["title"], dry_run)
+        res = await _upload(sess, tmp, fid, entry["title"], dry_run, stage)
     except PaceError as exc:
         entry["error"] = _err(exc)
         entry["outcome"] = "failed"
         if exc.code == "auth_required":
             raise _Stop(exc, entry) from None
         reason = f"{exc.code}: {exc.message}"
-        if exc.code in PERMANENT:
+        if stage[0] == "garmin" and exc.code in PERMANENT:
             entry["outcome"] = "unsyncable"
-        elif exc.code in COUNTED:
+        elif exc.code in COUNTED or (stage[0] == "mywhoosh" and exc.code == "rejected"):
             failures += 1
             if failures >= MAX_FAILED_SYNCS:
                 entry["outcome"] = "unsyncable"
@@ -374,7 +382,11 @@ async def sync(*, since: date | None, dry_run: bool, today: date) -> dict[str, A
     sess = auth.session()
     warnings: list[str] = []
     record = _load()
-    listing = _list_new(sess, record, window_start(record, since, today), warnings)
+    listing = _list_new(sess, record, window_start(record, since, today), warnings, retry_unsyncable=since is not None)
+    for fid, _item, _start in listing.new:  # `--since` is a reset: rides given up on get a fresh count
+        e = record["rides"].get(str(fid))
+        if e and e.get("outcome") == "unsyncable":
+            e["failures"] = 0
     rides = _drop_vanished(record, _vanished(record, listing), dry_run)
     error = None
     if listing.new:

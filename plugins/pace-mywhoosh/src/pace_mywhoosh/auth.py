@@ -34,7 +34,10 @@ def _secrets() -> Path:
 def _write_secret(path: Path, text: str) -> None:
     """Write `text` to `path` with mode 0600 from the start (temp file, then rename)."""
     tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    if tmp.is_symlink():
+        raise PaceError("internal", f"refusing to write through a symlink: {tmp}")
+    tmp.unlink(missing_ok=True)  # a stale temp file from a crashed write
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
     tmp.chmod(0o600)

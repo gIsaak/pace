@@ -551,6 +551,16 @@ def test_delete_task_only_task_not_found_is_gone(wh) -> None:
     assert exc.value.code == "rejected"
 
 
+@pytest.mark.parametrize("bad", ["", "../x", "a/b", "a?b", "a#b", "a b", "x" * 65, None, 5])
+def test_delete_task_validates_the_id_before_the_url(wh, bad) -> None:
+    from pace_mywhoosh import client
+
+    with pytest.raises(PaceError) as exc:
+        client.delete_task(auth.session(), bad)
+    assert exc.value.code == "internal" and (not isinstance(bad, str) or not bad or bad not in str(exc.value))
+    assert not any(m == "DELETE" for m, _, _ in wh.http.calls)
+
+
 def test_upload_without_credit_is_rejected_with_slot_hint(wh) -> None:
     from pace_mywhoosh import client
 
