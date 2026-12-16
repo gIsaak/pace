@@ -105,3 +105,10 @@ def test_notes_cover_checkin_and_moves() -> None:
         for w in words:
             if w.startswith("--"):
                 assert w in allowed, (span, w, allowed)
+
+
+def test_notes_checkin_hint_and_profile_preview() -> None:
+    notes = (Path(cli.__file__).parent / "notes.md").read_text(encoding="utf-8")
+    assert "`hint`" in notes and "under 3 days" in notes
+    assert "weight_date" in notes
+    assert "no second dry run" in notes

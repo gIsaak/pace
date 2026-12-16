@@ -73,9 +73,9 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | plan | `pace plan block remove` | none | (L) Delete a block no session uses. |
 | plan | `pace plan add` | none | (L) Add sessions from a JSON file or stdin (`-`), all or nothing. |
 | plan | `pace plan set` | none | (L) Change one session (date, target, workout, status, ...). |
-| plan | `pace plan remove` | none | (L) Delete sessions that have no Garmin workout. |
+| plan | `pace plan remove` | none | (L) Delete sessions; any pushed session is refused (unpush it first). |
 | plan | `pace plan push` | none | (G) Upload and schedule sessions on the watch. |
-| plan | `pace plan unpush` | none | (G) Delete the sessions' workouts from Garmin. |
+| plan | `pace plan unpush` | none | (G) Delete the sessions' workouts from Garmin. A plugin's session is refused (unpush it with the plugin); `--forget` clears a session locally when its plugin is gone. |
 | profile | `pace profile show` | none | Name, profile and unit system. |
 | profile | `pace profile settings` | none | Profile settings, including the unit system. |
 | requests | `pace requests apply` | none | (G) Apply the athlete's dashboard requests: shoe, RPE/feel, weigh-in (the press on the page is the yes). |

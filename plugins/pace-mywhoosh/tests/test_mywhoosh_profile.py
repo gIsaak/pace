@@ -199,3 +199,22 @@ def test_cli_profile_show_and_set(wh, pace_values, monkeypatch) -> None:
         r = runner.invoke(pace.cli.app, ["mywhoosh", "profile", "set", "--dry-run"])
         assert r.exit_code == 0, r.output
         assert json.loads(r.stdout)["data"]["dry_run"] is True and wh.puts == []
+
+
+@pytest.mark.parametrize(("ftp", "grams"), [(900, 70000), (250, 5000), (262, 5000)])
+def test_set_without_options_checks_derived_values_range(wh, pace_values, ftp, grams) -> None:
+    pace_values["ftp"], pace_values["grams"] = ftp, grams
+    with pytest.raises(PaceError) as e:
+        run(profile.set_profile(ftp=None, weight_kg=None, dry_run=False, today=TODAY))
+    assert e.value.code == "bad_args" and wh.puts == []
+
+
+def test_set_writes_ftp_as_whole_number_float(wh, pace_values) -> None:
+    res = run(profile.set_profile(ftp=250.6, weight_kg=None, dry_run=False, today=TODAY))
+    assert res["changed"] == {"PlayerDataStruct.PlayerPersonalStruct.FtpPlayer": [250.0, 251.0]}
+    sent = json.loads(wh.puts[0]["PlayerData"])["PlayerDataStruct"]["PlayerPersonalStruct"]["FtpPlayer"]
+    assert isinstance(sent, float) and sent == 251.0
+    pace_values["ftp"] = 262.4
+    run(profile.set_profile(ftp=None, weight_kg=None, dry_run=False, today=TODAY))
+    sent = json.loads(wh.puts[1]["PlayerData"])["PlayerDataStruct"]["PlayerPersonalStruct"]["FtpPlayer"]
+    assert isinstance(sent, float) and sent == 262.0

@@ -142,13 +142,18 @@ async def set_profile(*, ftp: float | None, weight_kg: float | None, dry_run: bo
         if ftp is None and weight_kg is None:
             raise PaceError("bad_args", "nothing is out of sync, or pace has no FTP or weight to set",
                             hint="Pass --ftp or --weight to set a value yourself.")
+    if ftp is not None:
+        ftp = float(round(ftp))
+        _check_range("FTP", ftp, *FTP_RANGE, "W")
+    if weight_kg is not None:
+        _check_range("weight", weight_kg, *WEIGHT_RANGE, "kg")
     wanted: dict[tuple[str, ...], float] = {}
     if ftp is not None and ftp != mw_ftp:
-        wanted[FTP_PATH] = float(ftp)
+        wanted[FTP_PATH] = ftp
     if weight_kg is not None and weight_kg != mw_weight:
         wanted[WEIGHT_PATH] = float(weight_kg)
     changed = {_dotted(p): [_leaf(before, p), v] for p, v in wanted.items()}
-    target = float(ftp) if ftp is not None else mw_ftp
+    target = ftp if ftp is not None else mw_ftp
     result = {"changed": changed, "repush": _repush(today, target), "dry_run": dry_run}
     if dry_run or not wanted:
         return result

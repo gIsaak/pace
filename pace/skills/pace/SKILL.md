@@ -186,7 +186,7 @@ A planned ride: ask indoor or outdoor. `plan push` takes outdoor; a loaded plugi
 A pushed, unchanged session is skipped; use `--force` only to replace one on purpose.
 Sessions dated before today are never pushed, re-pushed or unpushed; a past session can be set `done` or `skipped`.
 Adjusting: after feedback or drift, propose one concrete change with its reason; on yes apply it with `pace plan set ID ...`.
-A changed pushed session becomes `stale`: offer to re-push it (`pace plan push ID`) and do it on yes.
+A changed pushed session becomes `stale`: offer to re-push it where it is (`pushed_to`) and do it on yes: `pace plan push ID` for Garmin, the loaded plugin's push otherwise.
 Record the change with `pace diary add --kind recommendation`, or `--kind decision` when the user overrode advice (Coaching).
 Refresh the dashboard once after a batch of plan edits, not after each edit.
 

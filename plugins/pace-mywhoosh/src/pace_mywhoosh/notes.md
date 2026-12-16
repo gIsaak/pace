@@ -30,14 +30,14 @@ A move is an unpush where the session is, then a push to the other one.
 ## Check-in
 
 When the plugin is loaded, run these at the check-in:
-1. `pace mywhoosh status`. Warn when `renew_soon` is true (the login ends in under 3 days) and ask the athlete to log in again. When it is not logged in, ask for the login and skip the rest.
+1. `pace mywhoosh status`. Warn when `renew_soon` is true (the login ends in under 3 days) and ask the athlete to log in again; when it is not logged in, ask for the login and skip the rest. In both cases relay the `hint` from `status` as it is: it names the folder to run the login from.
 2. `pace mywhoosh sync --dry-run`: new rides and the cleanup of used workouts.
-3. `pace mywhoosh profile show`: MyWhoosh FTP and weight against pace's, each with `in_sync`, and `repush`.
+3. `pace mywhoosh profile show`: MyWhoosh FTP and weight against pace's, each with `in_sync`, and `repush`. Show `pace.weight_date` next to the weight, so an old weigh-in can be rejected.
 
 Show the new rides, the cleanup, the profile drift and the `repush` sessions together.
 The watts of a `repush` session stay as planned; only MyWhoosh's stored fractions change.
 Ask one yes for all of it, then run in this order:
-1. `pace mywhoosh profile set` (with `--dry-run` first; no option sets whichever of FTP and weight is out of sync, `--ftp W` and `--weight KG` set one value). It returns the `repush` list again.
+1. `pace mywhoosh profile set` (no option sets whichever of FTP and weight is out of sync, `--ftp W` and `--weight KG` set one value). The drift shown by `profile show` is its preview, so there is no second dry run after the yes. It returns the `repush` list again.
 2. `pace mywhoosh sync` (`--since DATE` to look further back than the default window).
 3. Then re-push the `repush` ids with `pace mywhoosh push ID...`. No `--force` is needed.
 

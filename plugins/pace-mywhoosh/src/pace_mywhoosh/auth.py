@@ -118,11 +118,13 @@ def session() -> Session:
 def status() -> dict:
     s = _load()
     if s is None:
-        return {"logged_in": False, "expires_at": None, "days_left": None, "renew_soon": False}
+        return {"logged_in": False, "expires_at": None, "days_left": None, "renew_soon": False,
+                "hint": login_hint()}
     days_left = (s.expires_at - time.time()) / 86400
     logged_in = s.expires_at > time.time() + _SKEW
+    renew_soon = days_left < RENEW_SOON_DAYS
     return {"logged_in": logged_in, "expires_at": _iso(s.expires_at), "days_left": round(max(days_left, 0.0), 2),
-            "renew_soon": days_left <= RENEW_SOON_DAYS}
+            "renew_soon": renew_soon, "hint": login_hint() if renew_soon or not logged_in else None}
 
 
 def logout(*, dry_run: bool) -> dict:

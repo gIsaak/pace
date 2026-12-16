@@ -104,7 +104,8 @@ def test_login_hint_names_folder(monkeypatch, tmp_path) -> None:
 
 
 def test_status_renew_soon(http) -> None:
-    assert auth.status() == {"logged_in": False, "expires_at": None, "days_left": None, "renew_soon": False}
+    assert auth.status() == {"logged_in": False, "expires_at": None, "days_left": None, "renew_soon": False,
+                             "hint": auth.login_hint()}
     _ok(http, days=2)
     auth.login("a@b.test", PASSWORD)
     n = len(http.calls)
@@ -132,3 +133,24 @@ def test_logout_keeps_device_id(http) -> None:
 def test_data_dir_is_git_ignored() -> None:
     assert (data_dir() / ".gitignore").read_text() == "*\n"
     assert data_dir() == data_dir()
+
+
+def test_status_login_hint(http) -> None:
+    assert auth.status()["hint"] == auth.login_hint()
+    _ok(http, days=2)
+    auth.login("a@b.test", PASSWORD)
+    assert auth.status()["hint"] == auth.login_hint()
+    http.routes.clear()
+    _ok(http, days=10)
+    auth.login("a@b.test", PASSWORD)
+    assert auth.status()["hint"] is None
+
+
+def test_renew_soon_is_under_three_days(http, monkeypatch) -> None:
+    _ok(http, days=10)
+    auth.login("a@b.test", PASSWORD)
+    exp = auth._load().expires_at
+    monkeypatch.setattr(auth.time, "time", lambda: exp - 3 * 86400)
+    assert auth.status()["renew_soon"] is False
+    monkeypatch.setattr(auth.time, "time", lambda: exp - 3 * 86400 + 60)
+    assert auth.status()["renew_soon"] is True

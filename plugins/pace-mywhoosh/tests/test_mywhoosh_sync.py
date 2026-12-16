@@ -658,3 +658,27 @@ def test_cli_sync_dry_run(wh, up) -> None:
     assert cmd["write"] is True
     for read in ("activity list", "Garmin duplicate check", "calendar"):
         assert read in cmd["help"]
+
+
+def _failed_ride_a(wh, up) -> Rides:
+    rides = Rides(wh.http, [ride("a", TODAY - timedelta(days=3))])
+    up.answers["a"] = [PaceError("internal", "odd answer")]
+    _sync()
+    assert _synced()["rides"]["a"]["outcome"] == "failed"
+    return rides
+
+
+def test_empty_listing_does_not_vanish_failed_rides(wh, up) -> None:
+    rides = _failed_ride_a(wh, up)
+    rides.rides = []
+    assert _sync()["rides"] == []
+    assert _synced()["rides"]["a"]["outcome"] == "failed"
+
+
+def test_unusable_item_blocks_vanished_rule(wh, up) -> None:
+    rides = _failed_ride_a(wh, up)
+    bad = {**ride("q", TODAY - timedelta(days=1)), "activityFileId": None}
+    rides.rides = [bad, ride("z", TODAY - timedelta(days=9))]
+    out = _sync()
+    assert _synced()["rides"]["a"]["outcome"] == "failed"
+    assert all(r["file_id"] != "a" for r in out["rides"])

@@ -157,6 +157,9 @@ def _push_one(res: dict[str, Any], sid: int, b: _Batch, *, force: bool, today: d
     except PaceError as exc:
         if exc.code in ("network", "internal", "rate_limited"):
             raise PaceError(exc.code, exc.message, exc.http, recorded) from None
+        if exc.code == "rejected" and not repush:
+            # definitely refused: MyWhoosh never created the workout, so leave no record of it
+            _track(res, plan.clear_pushed(sid, NAME))
         raise
     res["steps"].append({"step": "upload", "id": wid})
     want = _content(w)

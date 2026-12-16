@@ -289,6 +289,26 @@ def test_upload_never_confirmed_fails_with_id_kept(wh) -> None:
     assert s["remote"]["ids"]["workout_id"] == wh.uploads[0]["Id"] and s["status"] == "planned"
 
 
+def test_rejected_new_upload_clears_the_record(wh) -> None:
+    sid = _add()
+    wh.upload_answer = lambda w: resp(201, json={"status": False, "message": "bad workout"})
+    with pytest.raises(PaceError) as e:
+        _push([sid])
+    assert e.value.code == "rejected"
+    s = _session(sid)
+    assert s["remote"] is None and s["status"] == "planned" and plan.pushed_to(s) is None
+
+
+def test_rejected_repush_upload_keeps_the_record(wh) -> None:
+    sid = _add()
+    _on_mywhoosh(wh, sid, ftp=240.0)
+    _set(sid, title="changed")
+    wh.upload_answer = lambda w: resp(201, json={"status": False, "message": "bad workout"})
+    r = _push([sid])["results"][0]
+    assert r["error"]["code"] == "rejected"
+    assert _session(sid)["remote"]["ids"]["workout_id"] is not None
+
+
 @pytest.fixture
 def new_york(monkeypatch):
     original = os.environ.get("TZ")

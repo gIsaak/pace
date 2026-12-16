@@ -143,7 +143,10 @@ def _list_new(sess: auth.Session, record: dict[str, Any], window: datetime, warn
     if unusable:
         warnings.append(f"{unusable} ride(s) in the MyWhoosh activity list have no activityFileId or start time;"
                         " skipped.")
-    reached = datetime.min.replace(tzinfo=UTC) if complete else oldest
+    if unusable or not seen:
+        reached = None  # an unusable item may hide a ride, and an empty pass proves nothing
+    else:
+        reached = datetime.min.replace(tzinfo=UTC) if complete else oldest
     return _Pass(sorted(found.values(), key=lambda x: x[2]), seen, reached)
 
 
