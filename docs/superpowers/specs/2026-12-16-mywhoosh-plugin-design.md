@@ -66,7 +66,7 @@ MyWhoosh is a plugin, not core: it rests on an unofficial API that can change wi
 - Free account: 10 custom-workout slots.
 - MIT code from derbauer97/mywhoosh-mcp (`Copyright (c) 2026 derbauer97`) may be ported with its licence notice kept in the ported file; the community API docs are MIT (`Copyright (c) 2025 MyWhoosh Community`). GPL/AGPL repositories (marcelorodrigo/mywhoosh-to-garmin, Cyclenerd/mywhoosh-export, jelleschreurs-fdev/mywhoosh-sync, JayQueue/myWhoosh2Garmin) are endpoint references only; no code is copied.
 - From the plugin plumbing: the plugin declares itself with a `Plugin` object; `login` is `human_only` with prompts on stderr; the token lives in `secrets_dir("mywhoosh")`; the plugin gives its own hints for `auth_required`, `rejected` and `not_found`; transport errors map to `network`; schema entries are never exportable; writes use `pace.writes.run_call` and declare `--dry-run`.
-- Live writes during the build need the athlete's explicit OK each time (see Live verification still to do).
+- Every endpoint the plugin uses has been verified live (Live findings). Any further live write during the build needs the athlete's explicit OK each time.
 
 ## Why the plan must record it
 
@@ -281,13 +281,8 @@ The plugin ships coach notes (`Plugin(notes=...)`), read through `pace schema my
 - **Profile write** (`PUT player-data`, `Action: 1051`, whole record unchanged as one JSON string): HTTP 200, empty body; read back with all 123 leaf fields identical.
 - **The athlete checked the test workout in the app**: watts, ramps, free ride and messages as planned.
 - **Workout delete** of the test workout: credits back to 10, list empty.
+- **Calendar delete** (`DELETE .../v1/task/{id}`): HTTP 200, `{"status": true, "data": {"id": "<TaskId>"}}`; gone from the list at once. Deleting a task that no longer exists (deleted again, or removed by the athlete in the app) gives HTTP 404 `TASK_NOT_FOUND_TASK_DELETION`, which the plugin treats as already gone.
 - **Ride sync to Garmin**: four MyWhoosh FITs downloaded; `upload_file` flagged the three already on Garmin as duplicates and uploaded the fourth. On Garmin: type `virtual_ride`, manufacturer MYWHOOSH, name as given, average and max HR, average, max and normalized power, average and max cadence all present. No Training Effect or Load (expected: non-goal).
-
-## Live verification still to do (each write needs the athlete's OK)
-
-Do these at the start of the build, before the code that depends on them:
-
-1. Calendar delete (`DELETE .../v1/task/{id}`) on a task that still exists. In the first check the test task had already disappeared from the calendar when the delete ran, which returned HTTP 404 `TASK_NOT_FOUND_TASK_DELETION`. So a 404 with that code counts as "already gone", but a successful delete has not been seen yet.
 
 ## Calls made (open to correction)
 
