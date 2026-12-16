@@ -132,9 +132,11 @@ The write reads the whole player record, changes only FTP and weight, writes it 
 
 Calls made here, open to correction:
 
-- FTP counts as off when it differs by 1 W or more; weight when it differs by 0.5 kg or more. Height and every other profile field are never written.
-- A workout push converts watts to fractions of pace's cycling FTP. Its dry run shows MyWhoosh's FTP and flags a mismatch, which the check-in normally fixes first.
-- When the FTP changes, future sessions already on MyWhoosh would ride at different watts than planned. The profile dry run lists them and the coach offers to re-push them, inside the same check-in yes.
+- FTP counts as off when it differs by 1 W or more (my call); weight when it differs by 0.1 kg or more (the athlete's call). Height and every other profile field are never written.
+- Weight and FTP change only through `profile set`, which the coach runs on the athlete's yes or the athlete runs. Sync, push and every other command never write the profile.
+- MyWhoosh workouts cannot carry watts: a step's power is only a fraction of the profile's FTP (`DisplayType: E_byWatts` changes the display, not the encoding). So a push divides the planned watts by **MyWhoosh's FTP as read at push time**, which makes the app show and hold exactly the planned watts whatever pace's FTP is. The FTP used is stored with the push (`remote.ids`).
+- pace's power targets are watt ranges; MyWhoosh holds one target per step (ERG). A range becomes its midpoint.
+- When MyWhoosh's FTP changes, future sessions already on MyWhoosh would ride at different watts than planned. The profile dry run lists them and the coach offers to re-push them, inside the same check-in yes.
 
 ### Coach check-in
 
