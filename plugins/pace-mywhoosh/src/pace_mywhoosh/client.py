@@ -23,6 +23,9 @@ CREDITS_URL = f"{COACHING}/my-credits"
 TASK_URL = "https://service14.mywhoosh.com/v1/task"
 TASK_CREATE_URL = f"{TASK_URL}/create"
 TASK_LIST_URL = f"{TASK_URL}/date-range-task-list"
+RIDER_URL = "https://service14.mywhoosh.com/v2/rider/profile"
+ACTIVITIES_URL = f"{RIDER_URL}/activities"
+DOWNLOAD_URL = f"{RIDER_URL}/download-activity-file"
 
 ZIP_RETRIES = 6
 ZIP_RETRY_S = 2
@@ -177,3 +180,28 @@ def wait_workouts(sess: Session, pred: Callable[[list[dict[str, Any]]], bool], *
         if i < attempts - 1:
             _sleep(every_s)
     return False
+
+
+def list_activities(sess: Session, page: int) -> dict[str, Any]:
+    """One page of rides, newest first: `data` with `results` (dicts) and `totalPages`."""
+    what = "MyWhoosh activity list"
+    answer = http.call("POST", ACTIVITIES_URL, token=sess.token, json={"page": page, "sortDate": "DESC"},
+                       what=what)
+    data = _data(answer, what)
+    results, pages = data.get("results"), data.get("totalPages")
+    if not isinstance(results, list) or not all(isinstance(r, dict) for r in results):
+        raise _shape(what, "the answer has no results list")
+    if not isinstance(pages, int) or isinstance(pages, bool):
+        raise _shape(what, "the answer has no totalPages")
+    return data
+
+
+def download_link(sess: Session, file_id: str) -> str:
+    """A presigned URL of the ride's FIT file, valid about a minute. Never log or echo it."""
+    what = "MyWhoosh ride download link"
+    answer = http.call("POST", DOWNLOAD_URL, token=sess.token, json={"fileId": file_id, "key": sess.whoosh_id},
+                       what=what)
+    url = answer.get("data") if isinstance(answer, dict) else None
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise _shape(what, "the answer has no link")
+    return url

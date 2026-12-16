@@ -8,12 +8,13 @@ from importlib import resources
 
 import typer
 
+from pace.dates import parse_date
 from pace.envelope import PaceError, Result, run
 from pace.plugins import Plugin
 from pace.writes import DRY_RUN_OPT, run_call
-from pace_mywhoosh import auth, push
+from pace_mywhoosh import auth, push, sync
 
-app = typer.Typer(help="MyWhoosh: login, token status, push plan sessions (unofficial API).",
+app = typer.Typer(help="MyWhoosh: login, token status, push plan sessions, sync rides (unofficial API).",
                   rich_markup_mode=None)
 
 
@@ -63,6 +64,10 @@ PUSH_HELP = ("Upload plan sessions to MyWhoosh as custom workouts and put them o
              "and the workout list, and writes nothing.")
 UNPUSH_HELP = ("Delete sessions' MyWhoosh calendar entries and workouts and mark them planned. --dry-run reads "
                "the workout list and writes nothing.")
+SYNC_HELP = ("Upload new MyWhoosh rides to Garmin Connect (oldest first; rides Garmin already has are skipped) and "
+             "free the MyWhoosh workout slots of sessions completed or past (the calendar keeps them). --dry-run "
+             "reads the activity list, downloads the rides for the Garmin duplicate check, reads the calendar, and "
+             "uploads, deletes and records nothing.")
 
 
 @app.command("push", help=PUSH_HELP)
@@ -83,6 +88,18 @@ def unpush_cmd(ids: list[int] = typer.Argument(..., metavar="ID..."), dry_run: b
     run("mywhoosh unpush", {"ids": ids, "dry_run": dry_run}, work)
 
 
+@app.command("sync", help=SYNC_HELP)
+def sync_cmd(since: str | None = typer.Option(None, "--since", metavar="DATE",
+                                              help="Sync rides from this date (YYYY-MM-DD) instead of the recorded "
+                                                   "window."),
+             dry_run: bool = DRY_RUN_OPT) -> None:
+    async def work() -> Result:
+        start = parse_date(since) if since is not None else None
+        return Result(await sync.sync(since=start, dry_run=dry_run, today=date.today()))
+
+    run("mywhoosh sync", {"since": since, "dry_run": dry_run}, work)
+
+
 plugin = Plugin(
     app=app,
     commands=[
@@ -94,6 +111,7 @@ plugin = Plugin(
                                             "--dry-run shows what would go.", "write": False, "local_write": True},
         {"name": "mywhoosh push", "help": PUSH_HELP, "write": True},
         {"name": "mywhoosh unpush", "help": UNPUSH_HELP, "write": True},
+        {"name": "mywhoosh sync", "help": SYNC_HELP, "write": True},
     ],
     notes=resources.files("pace_mywhoosh") / "notes.md",
 )
