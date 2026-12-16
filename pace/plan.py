@@ -298,8 +298,9 @@ def clear_pushed(sid: int, plugin: str) -> dict[str, Any]:
         s = next((x for x in data["sessions"] if x["id"] == sid), None)
         if s is None:
             raise PaceError("not_found", f"session {sid} vanished from the plan", hint=_SHOW_HINT)
-        if pushed_to(s) not in (plugin, None):
-            raise _bad(f"session {sid} is not pushed to {plugin}", hint=unpush_hint([s]))
+        if pushed_to(s) != plugin:
+            raise _bad(f"session {sid} is not pushed to {plugin}",
+                       hint=unpush_hint([s]) if pushed_to(s) else None)
         s.update(remote=None, pushed_as=None, status="planned")
         s["stale"] = is_stale(s)
         return copy.deepcopy(s)

@@ -469,3 +469,15 @@ def test_clear_pushed_refuses_other_plugin() -> None:
     assert e.value.code == "bad_args"
     s = plan.clear_pushed(sid, "mywhoosh")
     assert s["remote"] is None and s["pushed_as"] is None and s["status"] == "planned"
+
+
+def test_clear_pushed_refuses_unpushed_session() -> None:
+    with plan.transaction() as d:
+        planned = plan.add_sessions(d, _s(workout=WK))[0]["id"]
+        skipped = plan.add_sessions(d, _s(workout=WK, status="skipped"))[0]["id"]
+    for sid in (planned, skipped):
+        before = _sess(sid)
+        with pytest.raises(PaceError) as e:
+            plan.clear_pushed(sid, "mywhoosh")
+        assert e.value.code == "bad_args"
+        assert _sess(sid) == before
