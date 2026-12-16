@@ -188,9 +188,9 @@ Push, per session, under the push lock:
 1. `check_pushable`. A session already on MyWhoosh and not stale is skipped unless `--force` (as `plan push`).
 2. Read MyWhoosh's FTP (player data). Convert the workout (below). A conversion refusal is a `bad_args` for that session.
 3. Check slots (`my-credits`): if none is free and this is not a re-push, refuse with how many slots are in use and the hint to unpush or free sessions.
-4. On a re-push: delete the old calendar task and workout first, saving state after each.
-5. Create the custom workout with a new unique `Id` (unix seconds, bumped until unused); poll the workout list every 2 s, up to 45 s, until it is visible; `mark_pushed(..., scheduled=False)`.
-6. Create the calendar task on the session's date; find its `TaskId` by listing that day and matching `TaskTypeId`; `mark_pushed(..., scheduled=True)`.
+4. On a re-push: delete the old calendar task first; the workout is then updated in place (same `Id`, verified free of credit cost), not deleted and recreated.
+5. Create the custom workout (on a re-push: overwrite it) with a new unique `Id` (unix seconds, bumped until unused); poll the workout list every 2 s, up to 45 s, until it is visible; `mark_pushed(..., scheduled=False)`.
+6. Create the calendar task on the session's date; its `TaskId` comes back in the response; `mark_pushed(..., scheduled=True)`.
 
 Unpush, per session: past sessions are refused (as `plan unpush`); delete the calendar task, then the workout (a missing one counts as gone); `clear_pushed`.
 
@@ -273,15 +273,20 @@ The plugin ships coach notes (`Plugin(notes=...)`), read through `pace schema my
 - **Delete** (`DELETE .../custom-workout-upload/0/{id}`): `{"status": true, "message": "Custom workout is being deleted."}`; gone from the list within 2 s. A completed calendar task that referenced it stayed in the calendar.
 - **Calendar list** (`GET https://service14.mywhoosh.com/v1/task/date-range-task-list?startDate=&endDate=`, epoch seconds): `data.taskList`; task fields `TaskId`, `TaskType`, `TaskTypeId`, `TaskName`, `TaskDescription`, `TaskStartedTimeEpoc`, `TaskEndEpochTime`, `TaskState` (`E_Completed` after the ride), `TSS`, `SportMode`, and others.
 
+### Live writes verified (2026-12-16, with the athlete's OK)
+
+- **Create workout** (`POST .../client/custom-workout-upload`, `{"SportsModeType": 0, "WorkoutsData": [w]}`): HTTP 201, `{"status": true, "message": "Custom workout is being uploaded."}`; visible in the list within 2 s; credits 10 to 9. Read back unchanged: ramps keep `StartPower`/`EndPower`, steady steps `Power`, free ride `Rpm`, messages kept; fractions times FTP give back the planned watts exactly.
+- **Update in place** (same `Id`, new name): HTTP 201; visible within 2 s; one copy; **credits unchanged**. So a re-push can overwrite its workout instead of delete and create.
+- **Calendar create** (`POST .../v1/task/create`): HTTP 200; **the response `data` carries the new `TaskId`** (and echoes the task), so no list-and-match is needed. The task lists on that day with `TaskState: "E_NotStarted"`.
+- **Profile write** (`PUT player-data`, `Action: 1051`, whole record unchanged as one JSON string): HTTP 200, empty body; read back with all 123 leaf fields identical.
+- **Ride sync to Garmin**: four MyWhoosh FITs downloaded; `upload_file` flagged the three already on Garmin as duplicates and uploaded the fourth. On Garmin: type `virtual_ride`, manufacturer MYWHOOSH, name as given, average and max HR, average, max and normalized power, average and max cadence all present. No Training Effect or Load (expected: non-goal).
+
 ## Live verification still to do (each write needs the athlete's OK)
 
 Do these at the start of the build, before the code that depends on them:
 
-1. Create a custom workout from a small converted pace workout; check the credit drops by one, the list shows it, and the app holds the expected watts.
-2. Update it in place (same `Id`): does the credit stay? (Decides nothing now, but documents re-push cost.)
-3. Create a calendar task for it; find its `TaskId`; delete the task; delete the workout; credit back.
-4. Profile write: set FTP to its current value (a no-op write), read back, confirm nothing else changed.
-5. First real sync of a ride, upload to Garmin, then check the Garmin activity (type, power, heart rate).
+1. The athlete checks the test workout in the app (watts, ramps, free ride, messages) and on tomorrow's calendar.
+2. Delete the test calendar task (`DELETE .../v1/task/{id}`) and the workout; credit back to 10.
 
 ## Calls made (open to correction)
 
