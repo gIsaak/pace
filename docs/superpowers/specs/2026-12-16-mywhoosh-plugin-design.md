@@ -208,9 +208,9 @@ Start: the session date at 18:00 in the computer's local time zone, end = start 
 
 `pace mywhoosh sync [--since DATE] [--dry-run]`: a write.
 
-- **Which rides:** list activities newest first (`page` from 1, stop at `totalPages`, or once a page reaches rides older than the window). The window is everything after the newest ride in `synced.json`; with no record it is the last 30 days; `--since DATE` overrides it. Rides already in `synced.json` are skipped.
+- **Which rides:** list activities newest first (`page` from 1, stop at `totalPages`, or once a page reaches rides older than the window). The window starts at the oldest ride recorded as `failed` in `synced.json`, else just after the newest ride recorded as `uploaded` or `noop`; with no record it is the last 30 days; `--since DATE` overrides it. Rides recorded as `uploaded` or `noop` are skipped; `failed` ones are tried again.
 - **Dry run:** per new ride: start, title, duration, distance, and whether Garmin already has it (duplicate check without uploading). Plus the cleanup list below.
-- **Run:** for each ride, oldest first: request the download link, fetch it straight away (it expires in about a minute; on a 403 request a new link once), check `.FIT` at bytes 8 to 12 (gunzip first if it starts with `1f 8b`), write it to a temporary directory, `pace.upload.upload_file(path)`, delete the file. Per ride the result is `uploaded` (Garmin activity id), `noop` (what it duplicates) or `failed` (reason). One failure does not stop the others. `uploaded` and `noop` rides are recorded in `synced.json` (`activityFileId` → outcome, Garmin id, start); `failed` ones are not, so the next sync retries them.
+- **Run:** for each ride, oldest first: request the download link, fetch it straight away (it expires in about a minute; on a 403 request a new link once), check `.FIT` at bytes 8 to 12 (gunzip first if it starts with `1f 8b`), write it to a temporary directory, `pace.upload.upload_file(path)`, delete the file. Per ride the result is `uploaded` (Garmin activity id), `noop` (what it duplicates) or `failed` (reason). One failure does not stop the others. Every ride is recorded in `synced.json` (`activityFileId` → outcome, Garmin id, start, and the reason for a failure); a `failed` ride keeps the window open at its start, so the next sync tries it again even after newer rides have synced.
 - Upload as is: no FIT repair (verified live: the session already has power, heart rate and cadence and is marked a virtual ride).
 - **Cleanup:** for each session on MyWhoosh whose workout still exists, delete the workout (not the calendar task) when its calendar task is `E_Completed` or its date is before today; then `mark_pushed` with `workout_id: null`, status unchanged. This frees the slot; the calendar keeps the record.
 
@@ -278,7 +278,7 @@ Do these at the start of the build, before the code that depends on them:
 - HR-target steps become free ride with an on-screen HR message; distance steps convert to time at the nominal ride speed; open steps refuse the push.
 - Calendar entries at 18:00 local time.
 - FTP out of sync at 1 W.
-- First sync window 30 days.
+- First sync window 30 days; a failed ride holds the window open until it syncs.
 - Cleanup frees a workout when its calendar task is completed or its day has passed.
 - `renew_soon` at under 3 days of token life.
 - The coach's check-in order: profile, sync, re-pushes.
