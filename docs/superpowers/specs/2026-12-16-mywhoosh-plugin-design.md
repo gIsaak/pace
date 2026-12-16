@@ -142,6 +142,13 @@ Calls made here, open to correction:
 
 At the start of a check-in, when the plugin is loaded: run `pace mywhoosh sync --dry-run` and `pace mywhoosh profile`, show the new rides and any profile drift (and the sessions it would re-push) together, ask one yes, then run the writes.
 
+## Live findings (2026-12-16)
+
+- **Trusted devices (MyWhoosh 6.3.0).** A login sends a `DeviceId`; MyWhoosh trusts each id on its own. An unknown id gets `Success: false`, `LoginType: 6`, "Device trust verification required.", and MyWhoosh emails the account owner to approve the device (shown as an "Android device", from `Platform: "Android"`). After approval, a login with the same id succeeds (`LoginType: 1`).
+  So the plugin creates one random device id, keeps it in its secrets directory, and always sends it; a new id means a new approval email. A `LoginType: 6` refusal needs its own hint: approve the MyWhoosh email, then log in again.
+- Others report `LoginType: 4`, "You are already logged in from another device", even with every app logged out (marcelorodrigo/mywhoosh-to-garmin#34). Not seen here.
+- **Token lifetimes.** The access token is a JWT valid 15 days (`exp`, no `iat`); the refresh token is valid 60 days. Both carry the device id. No refresh endpoint is known.
+
 ## Open (still being designed)
 
 - Login, token storage and expiry; one-session-per-account behaviour.
