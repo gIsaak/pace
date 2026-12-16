@@ -261,3 +261,118 @@ def test_archive_name_ignores_invalid_created(tmp_path) -> None:
     d["plan"]["created"] = "2026-13-45"
     path = plan.new_plan(d, name="n", goal=None, event_date=None, today=TODAY)
     assert path == str(tmp_path / "plans" / "2026-11-17-n.json")
+
+
+# --- plugin pushes (remote record) ---
+
+REMOTE = {"plugin": "mywhoosh", "active": True, "ids": {"workout_id": 1, "task_id": "t", "ftp": 250.0}}
+
+
+def _plugin_session(d, **kw):
+    s = plan.add_sessions(d, _s(workout=WK, **kw))[0]
+    s["remote"] = {**REMOTE, "ids": dict(REMOTE["ids"])}
+    s["pushed_as"] = {"date": s["date"], "workout": WK}
+    s["status"] = "pushed"
+    return s
+
+
+def _garmin_session(d, **kw):
+    s = plan.add_sessions(d, _s(**kw))[0]
+    s["garmin"] = {"workout_id": 1, "schedule_id": None}
+    s["pushed_as"] = {"date": s["date"], "workout": None}
+    s["status"] = "pushed"
+    return s
+
+
+def test_new_session_has_null_remote() -> None:
+    s = plan.add_sessions(_fresh(), _s())[0]
+    assert s["remote"] is None and s["garmin"] is None and s["pushed_as"] is None
+
+
+def test_legacy_session_without_remote_reads_as_unpushed() -> None:
+    s = {"id": 1, "date": "2026-11-25", "workout": None, "garmin": None}
+    assert plan.pushed_to(s) is None and plan.is_stale(s) is False
+    assert plan.pushed_to({**s, "remote": None}) is None
+
+
+def test_pushed_to() -> None:
+    assert plan.pushed_to({"garmin": {"workout_id": 1}, "remote": None}) == "garmin"
+    assert plan.pushed_to({"garmin": None, "remote": REMOTE}) == "mywhoosh"
+    assert plan.pushed_to({"garmin": None, "remote": None}) is None
+
+
+def test_plugin_session_goes_stale_on_date_or_workout_change() -> None:
+    d = _fresh()
+    s = _plugin_session(d)
+    assert plan.set_session(d, s["id"], {"notes": "x"}, today=TODAY)["stale"] is False
+    assert plan.set_session(d, s["id"], {"date": "2026-11-26"}, today=TODAY)["stale"] is True
+    assert plan.set_session(d, s["id"], {"date": "2026-11-25"}, today=TODAY)["stale"] is False
+    assert plan.set_session(d, s["id"], {"workout": {**WK, "name": "Other"}}, today=TODAY)["stale"] is True
+
+
+def test_status_rule_covers_plugin_sessions() -> None:
+    d = _fresh()
+    s = _plugin_session(d)
+    with pytest.raises(PaceError) as exc:
+        plan.set_session(d, s["id"], {"status": "skipped"}, today=TODAY)
+    assert exc.value.code == "bad_args" and "pace mywhoosh unpush" in (exc.value.hint or "")
+
+
+def test_remove_refuses_plugin_session() -> None:
+    d = _fresh()
+    s = _plugin_session(d)
+    with pytest.raises(PaceError) as exc:
+        plan.remove_sessions(d, [s["id"]])
+    assert exc.value.code == "bad_args" and len(d["sessions"]) == 1
+    g = _garmin_session(d)
+    with pytest.raises(PaceError) as exc:
+        plan.remove_sessions(d, [s["id"], g["id"]])
+    assert f"pace plan unpush {g['id']}" in exc.value.hint and f"pace mywhoosh unpush {s['id']}" in exc.value.hint
+    assert len(d["sessions"]) == 2
+
+
+def test_unpush_hint_offers_forget_when_plugin_not_loaded(monkeypatch) -> None:
+    from pace import plugins
+    s = {"id": 3, "garmin": None, "remote": REMOTE}
+    monkeypatch.setattr(plugins, "LOADED", {})
+    assert "pace plan unpush 3 --forget" in plan.unpush_hint([s])
+    monkeypatch.setattr(plugins, "LOADED", {"mywhoosh": object()})
+    hint = plan.unpush_hint([s])
+    assert "--forget" not in hint and "pace mywhoosh unpush 3" in hint
+
+
+def test_new_plan_refuses_future_plugin_session() -> None:
+    d = _fresh()
+    s = _plugin_session(d)
+    with pytest.raises(PaceError) as exc:
+        plan.new_plan(d, name="x", goal=None, event_date=None, today=TODAY)
+    assert exc.value.code == "bad_args" and "pace mywhoosh unpush" in exc.value.hint
+    s["date"] = "2026-11-16"  # moved into the past, pushed date still today
+    s["pushed_as"]["date"] = "2026-11-17"
+    s["remote"]["active"] = False
+    with pytest.raises(PaceError):
+        plan.new_plan(d, name="x", goal=None, event_date=None, today=TODAY)
+
+
+def test_new_plan_refuses_active_past_plugin_session(monkeypatch) -> None:
+    from pace import plugins
+    d = _fresh()
+    s = _plugin_session(d, date="2026-11-10")
+    monkeypatch.setattr(plugins, "LOADED", {"mywhoosh": object()})
+    with pytest.raises(PaceError) as exc:
+        plan.new_plan(d, name="x", goal=None, event_date=None, today=TODAY)
+    assert exc.value.code == "bad_args" and "pace mywhoosh sync" in exc.value.hint
+    assert "--forget" not in exc.value.hint
+    monkeypatch.setattr(plugins, "LOADED", {})
+    with pytest.raises(PaceError) as exc:
+        plan.new_plan(d, name="x", goal=None, event_date=None, today=TODAY)
+    assert "pace plan unpush" in exc.value.hint and "--forget" in exc.value.hint
+    s["remote"]["active"] = False
+    assert plan.new_plan(d, name="x", goal=None, event_date=None, today=TODAY)
+
+
+def test_remote_not_settable() -> None:
+    d = _fresh()
+    s = plan.add_sessions(d, _s())[0]
+    with pytest.raises(PaceError):
+        plan.set_session(d, s["id"], {"remote": REMOTE}, today=TODAY)

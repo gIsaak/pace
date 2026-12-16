@@ -96,7 +96,8 @@ def show(from_: str | None = typer.Option(None, "--from", help="Range start; def
     async def work() -> Result:
         start, end = plan_range(from_, to, past, ahead, date.today())
         data = plan.load()
-        return Result({"plan": data["plan"], "blocks": data["blocks"], "sessions": plan.sessions_in(data, start, end)})
+        sessions = [{**s, "pushed_to": plan.pushed_to(s)} for s in plan.sessions_in(data, start, end)]
+        return Result({"plan": data["plan"], "blocks": data["blocks"], "sessions": sessions})
 
     run("plan show", {"from": from_, "to": to, "past": past, "ahead": ahead}, work)
 
@@ -258,7 +259,7 @@ def set_(session_id: int = typer.Argument(..., metavar="ID"),
 
 @app.command("remove")
 def remove(ids: list[int] = typer.Argument(..., metavar="ID...")) -> None:
-    """Delete sessions; refused for any with a Garmin workout (unpush first)."""
+    """Delete sessions; refused for any pushed session (unpush first)."""
     async def work() -> Result:
         with planpush.push_lock(), plan.transaction() as data:
             return Result({"removed": plan.remove_sessions(data, ids)})

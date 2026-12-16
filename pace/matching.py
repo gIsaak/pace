@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Any
 
-from pace.plan import MODIFIED_TOLERANCE
+from pace.plan import MODIFIED_TOLERANCE, pushed_to
 from pace.sports import UNTRACKED, family
 
 
@@ -152,7 +152,8 @@ def match(sessions: list[dict[str, Any]], activities: list[dict[str, Any]], *, t
             actual, status = None, _unmatched_status(s, today)
         day(s["date"])["sessions"].append(
             {"id": s["id"], "title": s["title"], "sport": s["sport"], "intensity": s["intensity"],
-             "status": status, "target": t, "stale": s.get("stale", False), "actual": actual})
+             "status": status, "target": t, "stale": s.get("stale", False), "pushed_to": pushed_to(s),
+             "actual": actual})
         if s["status"] == "skipped" or s["intensity"] == "rest":
             continue
         planned = total(s["sport"])["planned"]
