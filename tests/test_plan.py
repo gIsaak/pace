@@ -368,6 +368,15 @@ def test_forget_suffix_carries_the_rule(monkeypatch) -> None:
     assert "pace plan unpush 3 --forget" in hint and "stay on that service" in hint
 
 
+def test_hint_for_failed_plugin_names_no_unregistered_command(monkeypatch) -> None:
+    from pace import plugins
+    monkeypatch.setattr(plugins, "LOADED", {})
+    monkeypatch.setattr(plugins, "STATUSES", [plugins.PluginStatus("mywhoosh", "failed", "boom", "x:y")])
+    hint = plan.unpush_hint([{"id": 3, "garmin": None, "remote": REMOTE}])
+    assert "pace mywhoosh unpush" not in hint and "--forget" not in hint
+    assert "mywhoosh is installed but failed to load: fix it first" in hint and "pace -v" in hint
+
+
 def test_forget_not_offered_for_plugin_that_failed_to_load(monkeypatch) -> None:
     from pace import plugins
     monkeypatch.setattr(plugins, "LOADED", {})

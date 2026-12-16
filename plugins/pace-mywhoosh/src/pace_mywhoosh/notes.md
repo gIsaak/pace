@@ -8,7 +8,7 @@ It uses MyWhoosh's unofficial API, so a call can fail without warning.
 
 - Every write below needs a dry run shown and an explicit yes first. These notes never relax that.
 - `pace mywhoosh login` is `human_only`. Never run it. When a command returns `auth_required`, give the athlete the hint (it names the command and the folder) and go on without MyWhoosh for the session.
-- `pace mywhoosh sync` and `pace mywhoosh push` poll MyWhoosh and can take minutes: give each a 10-minute timeout.
+- `pace mywhoosh sync`, `push` and `unpush` poll MyWhoosh and can take minutes: give each a 10-minute timeout.
 - Only cycling sessions with a workout can be pushed. An open step (lap button) is refused: offer to give it a duration.
 
 ## Planning a ride

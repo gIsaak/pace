@@ -124,7 +124,11 @@ def unpush_hint(sessions: list[dict[str, Any]]) -> str:
     if garmin:
         parts.append(f"pace plan unpush {' '.join(map(str, garmin))}")
     for name, ids in by_plugin.items():
-        parts.append(f"pace {name} unpush {' '.join(map(str, ids))}{_forget_suffix(name, ids)}")
+        if plugins.installed_not_loaded(name):
+            parts.append(f"({name} is installed but failed to load: fix it first; see `pace -v` or the plugins "
+                         "block of `pace schema`)")
+        else:
+            parts.append(f"pace {name} unpush {' '.join(map(str, ids))}{_forget_suffix(name, ids)}")
     return "unpush them first: " + "; ".join(parts)
 
 
