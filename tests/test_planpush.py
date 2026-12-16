@@ -507,3 +507,126 @@ def test_remove_and_new_wait_for_the_push_lock(fake_api, monkeypatch, args) -> N
     assert len(plan.load()["sessions"]) == 1
     res = runner.invoke(app, ["plan", *args])
     assert json.loads(res.stdout)["ok"] and plan.load()["sessions"] == []
+
+
+# --- sessions on a plugin ---
+
+def _on_plugin(sid):
+    with plan.transaction() as data:
+        s = next(x for x in data["sessions"] if x["id"] == sid)
+        s["remote"] = {"plugin": "mywhoosh", "active": True, "ids": {"workout_id": 5}}
+        s["pushed_as"] = {"date": s["date"], "workout": copy_wk(s)}
+        s["status"] = "pushed"
+
+
+def copy_wk(s):
+    return json.loads(json.dumps(s["workout"]))
+
+
+def test_plan_push_refuses_plugin_session(fake_api) -> None:
+    (sid,) = _add(_s())
+    _on_plugin(sid)
+    with pytest.raises(PaceError) as e:
+        _push([sid])
+    assert e.value.code == "bad_args" and e.value.hint.startswith(f"unpush them first: pace mywhoosh unpush {sid}")
+    assert fake_api["calls"] == []
+
+
+def test_plan_push_dry_run_previews_move(fake_api) -> None:
+    (sid,) = _add(_s())
+    _on_plugin(sid)
+    r = _push([sid], dry_run=True)["results"][0]
+    assert r["ok"] and r["moves_from"] == "mywhoosh" and r["action"] == "pushed"
+    assert [st["step"] for st in r["steps"]] == ["upload", "schedule"]
+    assert fake_api["calls"] == []
+
+
+def test_plan_push_moves_from_is_null_normally(fake_api) -> None:
+    (sid,) = _add(_s())
+    assert _push([sid])["results"][0]["moves_from"] is None
+
+
+def test_plan_unpush_refuses_plugin_session(fake_api) -> None:
+    (sid,) = _add(_s())
+    _on_plugin(sid)
+    with pytest.raises(PaceError) as e:
+        _unpush([sid])
+    assert e.value.code == "bad_args" and f"pace mywhoosh unpush {sid}" in e.value.hint
+    assert fake_api["calls"] == []
+
+
+def _forget(ids, *, dry_run=False, loaded=()):
+    return asyncio.run(planpush.forget_sessions(ids, dry_run=dry_run, today=TODAY, loaded=set(loaded)))
+
+
+def test_forget_clears_session_of_missing_plugin() -> None:
+    (sid,) = _add(_s())
+    _on_plugin(sid)
+    out = _forget([sid], dry_run=True)
+    assert out["dry_run"] is True and out["results"][0]["action"] == "forgotten"
+    assert _session(sid)["remote"] is not None
+    out = _forget([sid])
+    r = out["results"][0]
+    assert r["ok"] and r["action"] == "forgotten" and r["plugin"] == "mywhoosh" and r["error"] is None
+    assert r["remote"]["ids"] == {"workout_id": 5} and "left in place" in r["warning"] and r["steps"] == []
+    s = _session(sid)
+    assert s["remote"] is None and s["status"] == "planned" and s["pushed_as"] is None
+
+
+def test_plan_unpush_past_plugin_session_gets_the_plugin_hint(fake_api) -> None:
+    (sid,) = _add(_s("2026-11-10"))
+    _on_plugin(sid)
+    with pytest.raises(PaceError) as e:
+        asyncio.run(planpush.unpush_sessions([sid], dry_run=True, today=TODAY))
+    assert e.value.code == "bad_args" and f"pace mywhoosh unpush {sid}" in e.value.hint
+    assert "Garmin calendar" not in (e.value.hint or "")
+
+
+def test_forget_refuses_loaded_plugin_and_garmin(fake_api) -> None:
+    a, b, c = _add(_s(), _s("2026-11-19"), _s("2026-11-20"))
+    _on_plugin(a)
+    _on_plugin(b)
+    _push([c])
+    out = _forget([a, c], loaded={"other"})
+    assert [r["ok"] for r in out["results"]] == [True, False]
+    assert out["results"][1]["error"]["code"] == "bad_args" and out["failed"] == 1
+    with pytest.raises(PaceError) as e:
+        _forget([b], loaded={"mywhoosh"})
+    assert e.value.code == "bad_args" and e.value.hint == f"pace mywhoosh unpush {b}"
+    assert _session(b)["remote"] is not None
+
+
+def test_forget_refuses_plugin_installed_but_not_loaded(monkeypatch) -> None:
+    from pace import plugins
+    (sid,) = _add(_s())
+    _on_plugin(sid)
+    monkeypatch.setattr(plugins, "STATUSES", [plugins.PluginStatus("mywhoosh", "failed", "boom", "x:y")])
+    with pytest.raises(PaceError) as e:
+        _forget([sid])
+    assert e.value.code == "bad_args" and "did not load" in e.value.message
+    assert "pace -v" in e.value.hint and "uninstall" in e.value.hint
+    assert _session(sid)["remote"] is not None
+    monkeypatch.setattr(plugins, "STATUSES", [plugins.PluginStatus("mywhoosh", "refused", "no", "x:y")])
+    with pytest.raises(PaceError):
+        _forget([sid], dry_run=True)
+
+
+def test_forget_help_states_the_rule() -> None:
+    res = runner.invoke(app, ["schema", "plan"])
+    assert "only if the athlete decides" in res.stdout
+    from typer.main import get_command
+    unpush = get_command(app).commands["plan"].commands["unpush"]
+    help_text = " ".join(p.help for p in unpush.params if getattr(p, "help", None) and "--forget" in p.opts)
+    assert "only if the athlete decides" in help_text and "stay on that service" in help_text
+
+
+def test_plan_unpush_forget_cli(fake_api, monkeypatch) -> None:
+    (sid,) = _add(_s())
+    _on_plugin(sid)
+    res = runner.invoke(app, ["plan", "unpush", str(sid), "--forget", "--dry-run"])
+    doc = json.loads(res.stdout)
+    assert res.exit_code == 0 and doc["ok"] and doc["data"]["dry_run"] is True
+    assert doc["data"]["results"][0]["action"] == "forgotten"
+    assert _session(sid)["remote"] is not None
+    res = runner.invoke(app, ["schema", "plan"])
+    assert "--forget" in res.stdout

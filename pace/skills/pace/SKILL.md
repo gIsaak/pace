@@ -83,6 +83,7 @@ After the activity review, in this order, each at most once per session:
    When a planned ride is `missed` or `unconfirmed` and the athlete says they rode it on MyWhoosh or recorded it on the phone, ask for the file (MyWhoosh: mywhoosh.com, Profile, Activities; Strava: the activity's menu, Export Original) and offer `pace activity upload`.
    Ask about each `unconfirmed` session (strength, mobility, other); on the user's word run `pace plan set ID --status done` (or `--status skipped`).
    When drift matters, propose one adjustment (Building and adjusting the plan).
+   At a check-in, also run each loaded plugin's check-in steps from its notes.
 4. Thresholds: if `due` in `pace zones show` says an estimate or a field test is due, propose it (Thresholds and zones).
 5. End: `pace diary set checkin.last now`, then refresh the dashboard (read `dashboard.md`; if `dashboard.url` is unset or the file has no procedure yet, skip it and say so).
 
@@ -181,10 +182,11 @@ A session: `date`, `sport`, `title`, `intensity` (rest, easy, moderate, hard), a
 Runs, walks and hikes get both `duration_s` and `distance_m`: the one the session prescribes, named in the title ("50 min easy", "16 km long run"), and the other estimated from the pace you expect at its intensity, so the load chart counts the session in km and in hours.
 Strength and mobility are text sessions (`sport` strength or mobility, no `workout`); cycling, swimming, walking and hiking may carry a workout.
 Push only the next few days, only on yes: `pace plan push ID...`.
+A planned ride: ask indoor or outdoor. `plan push` takes outdoor; a loaded plugin that pushes sessions (its notes say how) takes indoor ones. `pushed_to` says where a session is; moving one is an unpush plus a push, previewed together (`moves_from`) on one yes.
 A pushed, unchanged session is skipped; use `--force` only to replace one on purpose.
 Sessions dated before today are never pushed, re-pushed or unpushed; a past session can be set `done` or `skipped`.
 Adjusting: after feedback or drift, propose one concrete change with its reason; on yes apply it with `pace plan set ID ...`.
-A changed pushed session becomes `stale`: offer to re-push it (`pace plan push ID`) and do it on yes.
+A changed pushed session becomes `stale`: offer to re-push it where it is (`pushed_to`) and do it on yes: `pace plan push ID` for Garmin, the loaded plugin's push otherwise.
 Record the change with `pace diary add --kind recommendation`, or `--kind decision` when the user overrode advice (Coaching).
 Refresh the dashboard once after a batch of plan edits, not after each edit.
 

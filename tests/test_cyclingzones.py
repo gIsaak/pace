@@ -239,3 +239,12 @@ def test_lt2_field_test_is_a_cp_test_or_a_recent_effort_set_not_a_time_trial_hr(
     assert cz.field_tests(data, "lt2", date(2027, 1, 20)) == []            # the oldest effort is past 8 weeks
     assert cz.field_tests(data, "lt1", TODAY) == []
 
+
+
+def test_current_ftp_w() -> None:
+    with cz.transaction() as data:
+        cz.add_record(data, rec(source="lab", lt1={"hr": 135, "power_w": 190}, lt2={"hr": 160, "power_w": 251.6},
+                                cp_w=251.6, w_prime_j=13515, max_hr=185), today=TODAY)
+    assert cz.current_ftp_w() == 252
+    assert cz.current_ftp_w(cz.load()) == 252
+    assert cz.current_ftp_w({"records": [], "current": {"lt1": None, "lt2": None}}) is None

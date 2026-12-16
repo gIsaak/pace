@@ -507,12 +507,21 @@ def _real_entry_points() -> list:
 def test_installed_plugins_load() -> None:
     """Every plugin really installed in this environment loads onto the real app, next to every built-in
     (vacuous with none installed): this is what catches a core change that breaks a first-party plugin."""
+    import tomllib
+    from pathlib import Path
+
+    declared = set()  # first-party plugins: must be installed (`uv sync --all-packages`), not just present
+    for toml in sorted((Path(__file__).resolve().parents[1] / "plugins").glob("*/pyproject.toml")):
+        project = tomllib.loads(toml.read_text(encoding="utf-8"))["project"]
+        declared |= set(project.get("entry-points", {}).get("pace.commands", {}))
     eps = _real_entry_points()
+    assert declared <= {ep.name for ep in eps}, "a plugin in plugins/ is not installed: run `uv sync --all-packages`"
     with attached(*eps):
         statuses = list(plugins.STATUSES)
         assert set(plugins.LOADED) == {ep.name for ep in eps}
     assert [s for s in statuses if s.status != "loaded"] == []
     assert len(statuses) == len(eps)
+    assert declared <= {s.name for s in statuses if s.status == "loaded"}
 
 
 def _notes(tmp_path, text: str = "Coach notes.\n"):

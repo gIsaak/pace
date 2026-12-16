@@ -442,3 +442,23 @@ def test_session_start_asks_about_the_folder_before_login_and_intake():
     intake = lines.index(_line_with(lines, "Empty data is normal", "Intake"))
     assert folder < login < intake, (folder, login, intake)
     assert "in place of the login message" in lines[folder]
+
+
+def test_skill_mentions_push_destinations():
+    text = SKILL.read_text()
+    assert "pushed_to" in text and "moves_from" in text
+    assert len(text.splitlines()) <= 250
+    assert "pace mywhoosh" not in text
+
+
+def test_stale_rule_repushes_where_it_is() -> None:
+    text = SKILL.read_text()
+    [rule] = [ln for ln in text.splitlines() if ln.startswith("A changed pushed session becomes `stale`")]
+    assert "pushed_to" in rule and "pace plan push ID" in rule and "plugin" in rule
+    assert len(text.splitlines()) <= 250 and "pace mywhoosh" not in text
+
+
+def test_reference_plan_remove_and_unpush_wording() -> None:
+    rows = {ln.split("|")[2].strip(): ln for ln in REF.read_text().splitlines() if ln.startswith("| plan |")}
+    assert "any pushed session" in rows["`pace plan remove`"]
+    assert "--forget" in rows["`pace plan unpush`"] and "plugin" in rows["`pace plan unpush`"]

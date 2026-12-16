@@ -261,3 +261,266 @@ def test_archive_name_ignores_invalid_created(tmp_path) -> None:
     d["plan"]["created"] = "2026-13-45"
     path = plan.new_plan(d, name="n", goal=None, event_date=None, today=TODAY)
     assert path == str(tmp_path / "plans" / "2026-11-17-n.json")
+
+
+# --- plugin pushes (remote record) ---
+
+REMOTE = {"plugin": "mywhoosh", "active": True, "ids": {"workout_id": 1, "task_id": "t", "ftp": 250.0}}
+
+
+def _plugin_session(d, **kw):
+    s = plan.add_sessions(d, _s(workout=WK, **kw))[0]
+    s["remote"] = {**REMOTE, "ids": dict(REMOTE["ids"])}
+    s["pushed_as"] = {"date": s["date"], "workout": WK}
+    s["status"] = "pushed"
+    return s
+
+
+def _garmin_session(d, **kw):
+    s = plan.add_sessions(d, _s(**kw))[0]
+    s["garmin"] = {"workout_id": 1, "schedule_id": None}
+    s["pushed_as"] = {"date": s["date"], "workout": None}
+    s["status"] = "pushed"
+    return s
+
+
+def test_new_session_has_null_remote() -> None:
+    s = plan.add_sessions(_fresh(), _s())[0]
+    assert s["remote"] is None and s["garmin"] is None and s["pushed_as"] is None
+
+
+def test_legacy_session_without_remote_reads_as_unpushed() -> None:
+    s = {"id": 1, "date": "2026-11-25", "workout": None, "garmin": None}
+    assert plan.pushed_to(s) is None and plan.is_stale(s) is False
+    assert plan.pushed_to({**s, "remote": None}) is None
+
+
+def test_pushed_to() -> None:
+    assert plan.pushed_to({"garmin": {"workout_id": 1}, "remote": None}) == "garmin"
+    assert plan.pushed_to({"garmin": None, "remote": REMOTE}) == "mywhoosh"
+    assert plan.pushed_to({"garmin": None, "remote": None}) is None
+
+
+def test_plugin_session_goes_stale_on_date_or_workout_change() -> None:
+    d = _fresh()
+    s = _plugin_session(d)
+    assert plan.set_session(d, s["id"], {"notes": "x"}, today=TODAY)["stale"] is False
+    assert plan.set_session(d, s["id"], {"date": "2026-11-26"}, today=TODAY)["stale"] is True
+    assert plan.set_session(d, s["id"], {"date": "2026-11-25"}, today=TODAY)["stale"] is False
+    assert plan.set_session(d, s["id"], {"workout": {**WK, "name": "Other"}}, today=TODAY)["stale"] is True
+
+
+def test_status_rule_covers_plugin_sessions() -> None:
+    d = _fresh()
+    s = _plugin_session(d)
+    with pytest.raises(PaceError) as exc:
+        plan.set_session(d, s["id"], {"status": "skipped"}, today=TODAY)
+    assert exc.value.code == "bad_args" and "pace mywhoosh unpush" in (exc.value.hint or "")
+
+
+def test_remove_refuses_plugin_session() -> None:
+    d = _fresh()
+    s = _plugin_session(d)
+    with pytest.raises(PaceError) as exc:
+        plan.remove_sessions(d, [s["id"]])
+    assert exc.value.code == "bad_args" and len(d["sessions"]) == 1
+    g = _garmin_session(d)
+    with pytest.raises(PaceError) as exc:
+        plan.remove_sessions(d, [s["id"], g["id"]])
+    assert f"pace plan unpush {g['id']}" in exc.value.hint and f"pace mywhoosh unpush {s['id']}" in exc.value.hint
+    assert len(d["sessions"]) == 2
+
+
+def test_inactive_plugin_session_can_be_removed_and_marked() -> None:
+    d = _fresh()
+    s = _plugin_session(d)
+    s["remote"]["active"] = False          # cleanup freed its remote objects
+    assert plan.set_session(d, s["id"], {"status": "skipped"}, today=TODAY)["status"] == "skipped"
+    assert plan.remove_sessions(d, [s["id"]]) == [s] and d["sessions"] == []
+
+
+def test_active_plugin_session_is_still_refused_for_remove_and_status() -> None:
+    d = _fresh()
+    s = _plugin_session(d)
+    with pytest.raises(PaceError):
+        plan.set_session(d, s["id"], {"status": "skipped"}, today=TODAY)
+    with pytest.raises(PaceError):
+        plan.remove_sessions(d, [s["id"]])
+    assert len(d["sessions"]) == 1
+
+
+def test_unpush_hint_offers_forget_when_plugin_not_loaded(monkeypatch) -> None:
+    from pace import plugins
+    s = {"id": 3, "garmin": None, "remote": REMOTE}
+    monkeypatch.setattr(plugins, "LOADED", {})
+    assert "pace plan unpush 3 --forget" in plan.unpush_hint([s])
+    monkeypatch.setattr(plugins, "LOADED", {"mywhoosh": object()})
+    hint = plan.unpush_hint([s])
+    assert "--forget" not in hint and "pace mywhoosh unpush 3" in hint
+
+
+def test_forget_suffix_carries_the_rule(monkeypatch) -> None:
+    from pace import plugins
+    monkeypatch.setattr(plugins, "LOADED", {})
+    monkeypatch.setattr(plugins, "STATUSES", [])
+    hint = plan.unpush_hint([{"id": 3, "garmin": None, "remote": REMOTE}])
+    assert "only if the athlete decides mywhoosh is gone for good" in hint
+    assert "pace plan unpush 3 --forget" in hint and "stay on that service" in hint
+
+
+def test_hint_for_failed_plugin_names_no_unregistered_command(monkeypatch) -> None:
+    from pace import plugins
+    monkeypatch.setattr(plugins, "LOADED", {})
+    monkeypatch.setattr(plugins, "STATUSES", [plugins.PluginStatus("mywhoosh", "failed", "boom", "x:y")])
+    hint = plan.unpush_hint([{"id": 3, "garmin": None, "remote": REMOTE}])
+    assert "pace mywhoosh unpush" not in hint and "--forget" not in hint
+    assert "mywhoosh is installed but failed to load: fix it first" in hint and "pace -v" in hint
+
+
+def test_forget_not_offered_for_plugin_that_failed_to_load(monkeypatch) -> None:
+    from pace import plugins
+    monkeypatch.setattr(plugins, "LOADED", {})
+    monkeypatch.setattr(plugins, "STATUSES", [plugins.PluginStatus("mywhoosh", "failed", "boom", "x:y")])
+    assert "--forget" not in plan.unpush_hint([{"id": 3, "garmin": None, "remote": REMOTE}])
+
+
+def test_new_plan_refuses_future_plugin_session() -> None:
+    d = _fresh()
+    s = _plugin_session(d)
+    with pytest.raises(PaceError) as exc:
+        plan.new_plan(d, name="x", goal=None, event_date=None, today=TODAY)
+    assert exc.value.code == "bad_args" and "pace mywhoosh unpush" in exc.value.hint
+    s["date"] = "2026-11-16"  # moved into the past, pushed date still today
+    s["pushed_as"]["date"] = "2026-11-17"
+    s["remote"]["active"] = False
+    with pytest.raises(PaceError):
+        plan.new_plan(d, name="x", goal=None, event_date=None, today=TODAY)
+
+
+def test_new_plan_refuses_active_past_plugin_session(monkeypatch) -> None:
+    from pace import plugins
+    d = _fresh()
+    s = _plugin_session(d, date="2026-11-10")
+    monkeypatch.setattr(plugins, "LOADED", {"mywhoosh": object()})
+    with pytest.raises(PaceError) as exc:
+        plan.new_plan(d, name="x", goal=None, event_date=None, today=TODAY)
+    assert exc.value.code == "bad_args" and "pace mywhoosh sync" in exc.value.hint
+    assert "--forget" not in exc.value.hint
+    monkeypatch.setattr(plugins, "LOADED", {})
+    with pytest.raises(PaceError) as exc:
+        plan.new_plan(d, name="x", goal=None, event_date=None, today=TODAY)
+    assert "pace plan unpush" in exc.value.hint and "--forget" in exc.value.hint
+    s["remote"]["active"] = False
+    assert plan.new_plan(d, name="x", goal=None, event_date=None, today=TODAY)
+
+
+def test_remote_not_settable() -> None:
+    d = _fresh()
+    s = plan.add_sessions(d, _s())[0]
+    with pytest.raises(PaceError):
+        plan.set_session(d, s["id"], {"remote": REMOTE}, today=TODAY)
+
+
+# --- functions plugins call ---
+
+def _store(*makers):
+    """Save sessions built by `makers` (each `(d) -> session`) and return their ids."""
+    with plan.transaction() as d:
+        return [m(d)["id"] for m in makers]
+
+
+def _sess(sid):
+    return next(s for s in plan.load()["sessions"] if s["id"] == sid)
+
+
+def _check(sid, **kw):
+    kw.setdefault("sports", ("cycling", "running"))
+    kw.setdefault("dry_run", False)
+    return plan.check_pushable(plan.load(), sid, "mywhoosh", today=TODAY, **kw)
+
+
+def test_check_pushable_refusals() -> None:
+    with plan.transaction() as d:
+        ok = plan.add_sessions(d, _s(workout=WK))[0]["id"]
+        skipped = plan.add_sessions(d, _s(workout=WK, status="skipped"))[0]["id"]
+        done = plan.add_sessions(d, _s(workout=WK))[0]["id"]
+        d["sessions"][-1]["status"] = "done"
+        bare = plan.add_sessions(d, _s())[0]["id"]
+        past = plan.add_sessions(d, _s(workout=WK, date="2026-11-10"), today=date(2026, 11, 1))[0]["id"]
+    assert _check(ok)[1] is None
+    for sid in (skipped, done, bare, past):
+        with pytest.raises(PaceError) as e:
+            _check(sid)
+        assert e.value.code == "bad_args"
+    with pytest.raises(PaceError) as e:
+        _check(ok, sports=("cycling",))
+    assert e.value.code == "bad_args" and "cycling" in e.value.message
+    with pytest.raises(PaceError) as e:
+        _check(999)
+    assert e.value.code == "not_found"
+
+
+def test_check_pushable_dry_run_reports_moves_from() -> None:
+    with plan.transaction() as d:
+        s = _garmin_session(d, workout=WK)
+    sid = s["id"]
+    assert _check(sid, dry_run=True)[1] == "garmin"
+    with pytest.raises(PaceError) as e:
+        _check(sid)
+    assert e.value.code == "bad_args" and f"pace plan unpush {sid}" in e.value.hint
+
+
+def test_check_pushable_same_plugin_is_not_a_move() -> None:
+    with plan.transaction() as d:
+        sid = _plugin_session(d)["id"]
+    assert _check(sid)[1] is None
+
+
+def test_mark_pushed_steps() -> None:
+    (sid,) = _store(lambda d: plan.add_sessions(d, _s(workout=WK))[0])
+    snap = {"date": "2026-11-25", "workout": WK}
+    s = plan.mark_pushed(sid, "mywhoosh", {"workout_id": 1}, active=True, snapshot=snap)
+    assert s["status"] == "planned" and s["remote"] == {"plugin": "mywhoosh", "active": True, "ids": {"workout_id": 1}}
+    assert s["pushed_as"] == snap and s["stale"] is False
+    s = plan.mark_pushed(sid, "mywhoosh", {"workout_id": 1}, active=True, status="pushed")
+    assert s["status"] == "pushed"
+    s = plan.mark_pushed(sid, "mywhoosh", {"workout_id": 1}, active=True, status="planned")
+    assert s["status"] == "planned"
+    plan.mark_pushed(sid, "mywhoosh", {"workout_id": 1}, active=True, status="pushed")
+    s = plan.mark_pushed(sid, "mywhoosh", {"workout_id": None}, active=False)
+    assert s["status"] == "pushed" and s["pushed_as"] == snap and s["remote"]["active"] is False
+    assert _sess(sid)["remote"]["ids"] == {"workout_id": None}
+    with pytest.raises(PaceError) as e:
+        plan.mark_pushed(999, "mywhoosh", {}, active=True)
+    assert e.value.code == "not_found"
+
+
+def test_mark_pushed_refuses_garmin_session() -> None:
+    with plan.transaction() as d:
+        sid = _garmin_session(d)["id"]
+    with pytest.raises(PaceError) as e:
+        plan.mark_pushed(sid, "mywhoosh", {}, active=True)
+    assert e.value.code == "bad_args" and f"pace plan unpush {sid}" in e.value.hint
+    assert _sess(sid)["remote"] is None
+
+
+def test_clear_pushed_refuses_other_plugin() -> None:
+    with plan.transaction() as d:
+        sid = _plugin_session(d)["id"]
+    with pytest.raises(PaceError) as e:
+        plan.clear_pushed(sid, "other")
+    assert e.value.code == "bad_args"
+    s = plan.clear_pushed(sid, "mywhoosh")
+    assert s["remote"] is None and s["pushed_as"] is None and s["status"] == "planned"
+
+
+def test_clear_pushed_refuses_unpushed_session() -> None:
+    with plan.transaction() as d:
+        planned = plan.add_sessions(d, _s(workout=WK))[0]["id"]
+        skipped = plan.add_sessions(d, _s(workout=WK, status="skipped"))[0]["id"]
+    for sid in (planned, skipped):
+        before = _sess(sid)
+        with pytest.raises(PaceError) as e:
+            plan.clear_pushed(sid, "mywhoosh")
+        assert e.value.code == "bad_args"
+        assert _sess(sid) == before

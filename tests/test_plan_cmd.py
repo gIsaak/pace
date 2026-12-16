@@ -228,3 +228,14 @@ def test_status_adds_power_bands_for_rides_with_power(monkeypatch) -> None:
     calls.clear()
     un = _run("status", "--past", "0", "--ahead", "0", "--no-effort", "--no-bands")["data"]["days"][0]["unplanned"]
     assert un[0]["power_bands_s"] is None and "get_activity_details" not in calls
+
+
+def test_plan_show_sessions_carry_pushed_to(tmp_path) -> None:
+    f = tmp_path / "s.json"
+    f.write_text(json.dumps([_s("2026-11-20"), _s("2026-11-21")]))
+    _run("add", str(f))
+    data = json.loads((tmp_path / "plan.json").read_text())
+    data["sessions"][1]["remote"] = {"plugin": "mywhoosh", "active": True, "ids": {}}
+    (tmp_path / "plan.json").write_text(json.dumps(data))
+    doc = _run("show", "--from", "2026-11-20", "--to", "2026-11-30")
+    assert [s["pushed_to"] for s in doc["data"]["sessions"]] == [None, "mywhoosh"]

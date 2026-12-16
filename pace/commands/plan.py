@@ -5,7 +5,7 @@ from typing import Any
 
 import typer
 
-from pace import matching, plan, planpush, ridebands
+from pace import matching, plan, planpush, plugins, ridebands
 from pace.cache import Cache, CacheTracker
 from pace.commands._helpers import cached_call, read_json
 from pace.dates import parse_date
@@ -96,7 +96,8 @@ def show(from_: str | None = typer.Option(None, "--from", help="Range start; def
     async def work() -> Result:
         start, end = plan_range(from_, to, past, ahead, date.today())
         data = plan.load()
-        return Result({"plan": data["plan"], "blocks": data["blocks"], "sessions": plan.sessions_in(data, start, end)})
+        sessions = [{**s, "pushed_to": plan.pushed_to(s)} for s in plan.sessions_in(data, start, end)]
+        return Result({"plan": data["plan"], "blocks": data["blocks"], "sessions": sessions})
 
     run("plan show", {"from": from_, "to": to, "past": past, "ahead": ahead}, work)
 
@@ -258,7 +259,7 @@ def set_(session_id: int = typer.Argument(..., metavar="ID"),
 
 @app.command("remove")
 def remove(ids: list[int] = typer.Argument(..., metavar="ID...")) -> None:
-    """Delete sessions; refused for any with a Garmin workout (unpush first)."""
+    """Delete sessions; refused for any pushed session (unpush first)."""
     async def work() -> Result:
         with planpush.push_lock(), plan.transaction() as data:
             return Result({"removed": plan.remove_sessions(data, ids)})
@@ -278,9 +279,15 @@ def push(ids: list[int] = typer.Argument(..., metavar="ID..."),
 
 
 @app.command("unpush")
-def unpush(ids: list[int] = typer.Argument(..., metavar="ID..."), dry_run: bool = DRY_RUN_OPT) -> None:
+def unpush(ids: list[int] = typer.Argument(..., metavar="ID..."), dry_run: bool = DRY_RUN_OPT,
+           forget: bool = typer.Option(False, "--forget", help="Clear the record locally, only if the athlete "
+                                       "decides the plugin is gone for good (it must not be installed): its "
+                                       "workouts and slots stay on that service.")) -> None:
     """Delete the sessions' workouts from Garmin; the sessions stay, planned."""
     async def work() -> Result:
+        if forget:
+            return Result(await planpush.forget_sessions(ids, dry_run=dry_run, today=date.today(),
+                                                         loaded=set(plugins.LOADED)))
         return Result(await planpush.unpush_sessions(ids, dry_run=dry_run, today=date.today()))
 
-    run("plan unpush", {"ids": ids, "dry_run": dry_run}, work)
+    run("plan unpush", {"ids": ids, "dry_run": dry_run, "forget": forget}, work)
