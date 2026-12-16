@@ -5,7 +5,7 @@ from typing import Any
 
 import typer
 
-from pace import matching, plan, planpush, ridebands
+from pace import matching, plan, planpush, plugins, ridebands
 from pace.cache import Cache, CacheTracker
 from pace.commands._helpers import cached_call, read_json
 from pace.dates import parse_date
@@ -279,9 +279,15 @@ def push(ids: list[int] = typer.Argument(..., metavar="ID..."),
 
 
 @app.command("unpush")
-def unpush(ids: list[int] = typer.Argument(..., metavar="ID..."), dry_run: bool = DRY_RUN_OPT) -> None:
+def unpush(ids: list[int] = typer.Argument(..., metavar="ID..."), dry_run: bool = DRY_RUN_OPT,
+           forget: bool = typer.Option(False, "--forget", help="Only for sessions on a plugin that is no longer "
+                                       "installed or no longer loads: clear the record locally; its workout "
+                                       "stays on that service.")) -> None:
     """Delete the sessions' workouts from Garmin; the sessions stay, planned."""
     async def work() -> Result:
+        if forget:
+            return Result(await planpush.forget_sessions(ids, dry_run=dry_run, today=date.today(),
+                                                         loaded=set(plugins.LOADED)))
         return Result(await planpush.unpush_sessions(ids, dry_run=dry_run, today=date.today()))
 
-    run("plan unpush", {"ids": ids, "dry_run": dry_run}, work)
+    run("plan unpush", {"ids": ids, "dry_run": dry_run, "forget": forget}, work)

@@ -376,3 +376,96 @@ def test_remote_not_settable() -> None:
     s = plan.add_sessions(d, _s())[0]
     with pytest.raises(PaceError):
         plan.set_session(d, s["id"], {"remote": REMOTE}, today=TODAY)
+
+
+# --- functions plugins call ---
+
+def _store(*makers):
+    """Save sessions built by `makers` (each `(d) -> session`) and return their ids."""
+    with plan.transaction() as d:
+        return [m(d)["id"] for m in makers]
+
+
+def _sess(sid):
+    return next(s for s in plan.load()["sessions"] if s["id"] == sid)
+
+
+def _check(sid, **kw):
+    kw.setdefault("sports", ("cycling", "running"))
+    kw.setdefault("dry_run", False)
+    return plan.check_pushable(plan.load(), sid, "mywhoosh", today=TODAY, **kw)
+
+
+def test_check_pushable_refusals() -> None:
+    with plan.transaction() as d:
+        ok = plan.add_sessions(d, _s(workout=WK))[0]["id"]
+        skipped = plan.add_sessions(d, _s(workout=WK, status="skipped"))[0]["id"]
+        done = plan.add_sessions(d, _s(workout=WK))[0]["id"]
+        d["sessions"][-1]["status"] = "done"
+        bare = plan.add_sessions(d, _s())[0]["id"]
+        past = plan.add_sessions(d, _s(workout=WK, date="2026-11-10"), today=date(2026, 11, 1))[0]["id"]
+    assert _check(ok)[1] is None
+    for sid in (skipped, done, bare, past):
+        with pytest.raises(PaceError) as e:
+            _check(sid)
+        assert e.value.code == "bad_args"
+    with pytest.raises(PaceError) as e:
+        _check(ok, sports=("cycling",))
+    assert e.value.code == "bad_args" and "cycling" in e.value.message
+    with pytest.raises(PaceError) as e:
+        _check(999)
+    assert e.value.code == "not_found"
+
+
+def test_check_pushable_dry_run_reports_moves_from() -> None:
+    with plan.transaction() as d:
+        s = _garmin_session(d, workout=WK)
+    sid = s["id"]
+    assert _check(sid, dry_run=True)[1] == "garmin"
+    with pytest.raises(PaceError) as e:
+        _check(sid)
+    assert e.value.code == "bad_args" and f"pace plan unpush {sid}" in e.value.hint
+
+
+def test_check_pushable_same_plugin_is_not_a_move() -> None:
+    with plan.transaction() as d:
+        sid = _plugin_session(d)["id"]
+    assert _check(sid)[1] is None
+
+
+def test_mark_pushed_steps() -> None:
+    (sid,) = _store(lambda d: plan.add_sessions(d, _s(workout=WK))[0])
+    snap = {"date": "2026-11-25", "workout": WK}
+    s = plan.mark_pushed(sid, "mywhoosh", {"workout_id": 1}, active=True, snapshot=snap)
+    assert s["status"] == "planned" and s["remote"] == {"plugin": "mywhoosh", "active": True, "ids": {"workout_id": 1}}
+    assert s["pushed_as"] == snap and s["stale"] is False
+    s = plan.mark_pushed(sid, "mywhoosh", {"workout_id": 1}, active=True, status="pushed")
+    assert s["status"] == "pushed"
+    s = plan.mark_pushed(sid, "mywhoosh", {"workout_id": 1}, active=True, status="planned")
+    assert s["status"] == "planned"
+    plan.mark_pushed(sid, "mywhoosh", {"workout_id": 1}, active=True, status="pushed")
+    s = plan.mark_pushed(sid, "mywhoosh", {"workout_id": None}, active=False)
+    assert s["status"] == "pushed" and s["pushed_as"] == snap and s["remote"]["active"] is False
+    assert _sess(sid)["remote"]["ids"] == {"workout_id": None}
+    with pytest.raises(PaceError) as e:
+        plan.mark_pushed(999, "mywhoosh", {}, active=True)
+    assert e.value.code == "not_found"
+
+
+def test_mark_pushed_refuses_garmin_session() -> None:
+    with plan.transaction() as d:
+        sid = _garmin_session(d)["id"]
+    with pytest.raises(PaceError) as e:
+        plan.mark_pushed(sid, "mywhoosh", {}, active=True)
+    assert e.value.code == "bad_args" and f"pace plan unpush {sid}" in e.value.hint
+    assert _sess(sid)["remote"] is None
+
+
+def test_clear_pushed_refuses_other_plugin() -> None:
+    with plan.transaction() as d:
+        sid = _plugin_session(d)["id"]
+    with pytest.raises(PaceError) as e:
+        plan.clear_pushed(sid, "other")
+    assert e.value.code == "bad_args"
+    s = plan.clear_pushed(sid, "mywhoosh")
+    assert s["remote"] is None and s["pushed_as"] is None and s["status"] == "planned"

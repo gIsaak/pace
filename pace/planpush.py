@@ -41,7 +41,7 @@ def _err(exc: PaceError) -> dict[str, Any]:
 
 
 def _result(sid: int, session: dict[str, Any] | None) -> dict[str, Any]:
-    return {"id": sid, "ok": True, "action": None, "steps": [], "error": None,
+    return {"id": sid, "ok": True, "action": None, "steps": [], "error": None, "moves_from": None,
             "garmin": copy.deepcopy(session["garmin"]) if session else None,
             "session": copy.deepcopy(session)}
 
@@ -137,7 +137,14 @@ async def _push_one(sid: int, *, dry_run: bool, force: bool, today: date) -> dic
     if refused is not None:
         return {**res, "ok": False, "error": _err(refused)}
     assert s is not None
-    if s["status"] == "pushed" and not plan.is_stale(s) and not force:
+    where = plan.pushed_to(s)
+    on_plugin = where not in (None, "garmin")
+    if on_plugin:
+        if not dry_run:
+            return {**res, "ok": False, "error": _err(PaceError(
+                "bad_args", f"session {sid} is pushed to {where}", hint=plan.unpush_hint([s])))}
+        res["moves_from"] = where
+    elif s["status"] == "pushed" and not plan.is_stale(s) and not force:
         return {**res, "action": "skipped"}
     res["action"] = "pushed"
     snap = {"date": s["date"], "workout": copy.deepcopy(s["workout"])}
@@ -190,6 +197,10 @@ async def _unpush_one(sid: int, *, dry_run: bool, today: date) -> dict[str, Any]
     if refused is not None:
         return {**res, "ok": False, "error": _err(refused)}
     assert s is not None
+    where = plan.pushed_to(s)
+    if where not in (None, "garmin"):
+        return {**res, "ok": False, "error": _err(PaceError(
+            "bad_args", f"session {sid} is pushed to {where}", hint=plan.unpush_hint([s])))}
     if s["garmin"] is None:
         return {**res, "action": "noop"}
     res["action"] = "unpushed"
@@ -237,3 +248,33 @@ async def push_sessions(ids: list[int], *, dry_run: bool, force: bool, today: da
 
 async def unpush_sessions(ids: list[int], *, dry_run: bool, today: date) -> dict[str, Any]:
     return await _batch(ids, dry_run, lambda sid: _unpush_one(sid, dry_run=dry_run, today=today))
+
+
+def _forget_one(sid: int, *, dry_run: bool, today: date, loaded: set[str]) -> dict[str, Any]:
+    s = _find(plan.load(), sid)
+    res = _result(sid, s)
+    if s is None:
+        return {**res, "ok": False, "error": _err(PaceError("not_found", f"no session with id {sid}", hint=_SHOW_HINT))}
+    where = plan.pushed_to(s)
+    if where is None or where == "garmin":
+        msg = f"session {sid} is not pushed to a plugin"
+        return {**res, "ok": False, "error": _err(PaceError(
+            "bad_args", msg, hint="--forget is only for sessions on a plugin that is no longer installed"
+            if where is None else f"unpush it with `pace plan unpush {sid}`"))}
+    if where in loaded:
+        return {**res, "ok": False, "error": _err(PaceError(
+            "bad_args", f"plugin {where} is loaded; --forget would orphan its workout",
+            hint=f"pace {where} unpush {sid}"))}
+    remote = copy.deepcopy(s["remote"])
+    if not dry_run:
+        res["session"] = plan.clear_pushed(sid, where)
+    return {**res, "action": "forgotten", "plugin": where, "remote": remote,
+            "warning": f"the workout and calendar entry on {where} were left in place"}
+
+
+async def forget_sessions(ids: list[int], *, dry_run: bool, today: date, loaded: set[str]) -> dict[str, Any]:
+    """Clear the record of sessions pushed to a plugin that is not loaded (their remote workout stays)."""
+    async def one(sid: int) -> dict[str, Any]:
+        return _forget_one(sid, dry_run=dry_run, today=today, loaded=loaded)
+
+    return await _batch(ids, dry_run, one)

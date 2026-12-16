@@ -244,6 +244,67 @@ def remove_sessions(data: dict[str, Any], ids: list[int]) -> list[dict[str, Any]
     return found
 
 
+def check_pushable(data: dict[str, Any], sid: int, plugin: str, *, sports: tuple[str, ...], today: date,
+                   dry_run: bool) -> tuple[dict[str, Any], str | None]:
+    """The session a plugin may push, and where it moves from (None when it is not pushed elsewhere).
+
+    A session on Garmin or another plugin is refused with the unpush hint; a dry run reports the
+    destination as `moves_from` instead, so the preview shows the move.
+    """
+    s = _find(data, sid)
+    if s["status"] in ("skipped", "done"):
+        raise _bad(f"session {sid} is {s['status']}; only planned sessions are pushed")
+    if s["sport"] not in sports:
+        raise _bad(f"session {sid}: sport {s['sport']!r} cannot be pushed to {plugin}; only {', '.join(sports)}")
+    if s["workout"] is None:
+        raise _bad(f"session {sid} has no workout", hint=f"Attach one: pace plan set {sid} --workout FILE")
+    if s["date"] < today.isoformat():
+        raise _bad(f"session {sid} is in the past ({s['date']}); past sessions are never pushed")
+    where = pushed_to(s)
+    if where is None or where == plugin:
+        return s, None
+    if dry_run:
+        return s, where
+    raise _bad(f"session {sid} is pushed to {where}", hint=unpush_hint([s]))
+
+
+def _on_other(s: dict[str, Any], plugin: str) -> str | None:
+    where = pushed_to(s)
+    return where if where not in (None, plugin) else None
+
+
+def mark_pushed(sid: int, plugin: str, ids: dict[str, Any], *, active: bool, snapshot: dict[str, Any] | None = None,
+                status: str | None = None) -> dict[str, Any]:
+    """Record a plugin's push state on the session (one transaction); returns a copy of the session."""
+    with transaction() as data:
+        s = next((x for x in data["sessions"] if x["id"] == sid), None)
+        if s is None:
+            raise PaceError("not_found", f"session {sid} vanished from the plan during the push", hint=_SHOW_HINT)
+        other = _on_other(s, plugin)
+        if other is not None:
+            raise _bad(f"session {sid} is pushed to {other}", hint=unpush_hint([s]))
+        s["remote"] = {"plugin": plugin, "active": active, "ids": copy.deepcopy(ids)}
+        if snapshot is not None:
+            s["pushed_as"] = copy.deepcopy(snapshot)
+        if status is not None:
+            s["status"] = status
+        s["stale"] = is_stale(s)
+        return copy.deepcopy(s)
+
+
+def clear_pushed(sid: int, plugin: str) -> dict[str, Any]:
+    """Drop a plugin's record from the session: unpushed, planned."""
+    with transaction() as data:
+        s = next((x for x in data["sessions"] if x["id"] == sid), None)
+        if s is None:
+            raise PaceError("not_found", f"session {sid} vanished from the plan", hint=_SHOW_HINT)
+        if pushed_to(s) not in (plugin, None):
+            raise _bad(f"session {sid} is not pushed to {plugin}", hint=unpush_hint([s]))
+        s.update(remote=None, pushed_as=None, status="planned")
+        s["stale"] = is_stale(s)
+        return copy.deepcopy(s)
+
+
 def garmin_horizon(s: dict[str, Any]) -> str:
     """The later of the session date and the date its workout was pushed to (a session may move after a push).
 
