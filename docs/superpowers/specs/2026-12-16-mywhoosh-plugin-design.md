@@ -114,7 +114,7 @@ Step 1 is real design work, best done then, with two working destinations to des
 
 ### Core: session record
 
-- New session field `remote`: `null`, or `{"plugin": "<name>", "ids": {...}}`. The ids are whatever the plugin needs to find and delete its objects. For MyWhoosh: `workout_id` (int or null once cleaned up), `task_id` (string or null), `ftp` (the MyWhoosh FTP the watts were converted with).
+- New session field `remote`: `null`, or `{"plugin": "<name>", "active": bool, "ids": {...}}`. `active` is true while the plugin holds anything on the remote side for this session (a workout using a slot); the plugin sets it false once cleanup has freed everything. The ids are whatever the plugin needs to find and delete its objects. For MyWhoosh: `workout_id` (int or null once cleaned up), `task_id` (string or null), `ftp` (the MyWhoosh FTP the watts were converted with).
 - `remote` and `garmin` are never both set.
 - A remote push reuses `pushed_as` (the date and workout as pushed) and `status: "pushed"`, exactly as a Garmin push does.
 - Sessions written before this change have no `remote` key and read as `null`. New sessions get `remote: null`. No migration.
@@ -128,12 +128,13 @@ Each refusal names the command that fixes it: `pace plan unpush ID` for Garmin, 
 - `plan.is_stale`: a session on a plugin is stale when its date or workout differs from `pushed_as`, as for Garmin.
 - Status changes (`plan set --status`): same rule as for a Garmin push; only skipped or done, and only once the date is past.
 - `plan remove`: refuses a session on a plugin.
-- `plan new`: refuses while a session is on a plugin with a date (or `pushed_as.date`) today or later; `garmin_horizon` covers both destinations.
+- `plan new`: refuses while a session is on a plugin with a date (or `pushed_as.date`) today or later (`garmin_horizon` covers both destinations), and also while any plugin session, of any date, has `remote.active` true, with the hint `pace <plugin> sync` (its cleanup frees past sessions); archiving such a session would orphan its remote workout.
 - `plan push`: refuses a session on a plugin; its dry run instead reports `moves_from: "<plugin>"` and the full preview (moves, below).
 - `plan unpush`: refuses a session on a plugin, except with `--forget` (below).
-- `pace.matching` is unchanged: a MyWhoosh ride carries no Garmin workout id, so it matches by date and sport family.
+- When the session's plugin is not loaded, every refusal hint adds "or, if the plugin is gone for good, `pace plan unpush ID --forget`".
+- `pace.matching` only adds `pushed_to` to its rows: a MyWhoosh ride carries no Garmin workout id, so it matches by date and sport family.
 
-**Plugin no longer installed.** `pace plan unpush ID --forget` clears `remote` and `pushed_as` locally and resets the status to `planned`, only for a session whose plugin is not loaded; it is a `local_write` with `--dry-run`, and its result warns that the remote objects were left in place. (My call: without it, uninstalling the plugin would freeze those sessions.)
+**Plugin no longer installed.** `pace plan unpush ID --forget` clears `remote` and `pushed_as` locally and resets the status to `planned`, only for a session whose plugin is not loaded; it is a `local_write` with `--dry-run`, and its result warns that the remote objects were left in place. It also applies to a plugin that is installed but failed to load. The coach runs it only on the athlete's explicit decision. (My call: without it, uninstalling the plugin would freeze those sessions.)
 
 ### Moves between destinations
 
@@ -149,7 +150,7 @@ If the push fails after the unpush (in practice only a network or server error),
 ### Core: functions for plugins (`pace.plan`)
 
 - `check_pushable(data, sid, plugin, today, *, dry_run)`: the shared refusals before any remote call: session missing, past, skipped or done, sport not pushable by this plugin, no workout, or on another destination (Garmin or another plugin). A session already on this plugin is allowed (re-push). On a dry run, a session on another destination is not refused: the function returns it with `moves_from` set to that destination. Returns the session (and `moves_from`) or raises `PaceError`.
-- `mark_pushed(sid, plugin, ids, *, snapshot, scheduled)`: records `remote` and `pushed_as`; sets `status: "pushed"` only when `scheduled` is true (workout and calendar entry both exist), as the Garmin push does. Also used to update ids later (cleanup sets `workout_id` to null without touching the status).
+- `mark_pushed(sid, plugin, ids, *, active, snapshot=None, status=None)`: records `remote` (`plugin`, `active`, `ids`); sets `pushed_as` when `snapshot` is given; sets `status` when given (`"pushed"` only once workout and calendar entry both exist, as the Garmin push does; `"planned"` when a re-push has removed the calendar entry); `None` leaves it unchanged (cleanup).
 - `clear_pushed(sid, plugin)`: clears `remote` and `pushed_as` and resets the status to `planned`.
 
 Each loads and saves `plan.json` the way `planpush._persist` does.
@@ -159,6 +160,7 @@ It saves state after each remote step, so a failure halfway leaves the plan accu
 ### Plugin package and layout
 
 - uv workspace member `plugins/pace-mywhoosh/` (package `pace_mywhoosh`), with its own `pyproject.toml` and the `pace.commands` entry point naming a `Plugin` object; this PR sets up the workspace in the root `pyproject.toml` (carried over from the plugin plumbing).
+- Layout as `docs/PLUGINS.md` documents: `plugins/pace-mywhoosh/src/pace_mywhoosh/` (with `notes.md`), tests in `plugins/pace-mywhoosh/tests/`; the plugin `pyproject.toml` has a `version`; `uv.lock` is committed. A plain `uv sync` or `uv run` removes workspace members from the venv; always `uv sync --all-packages`.
 - HTTP with `requests` (already a pace dependency); presigned S3 URLs are fetched with a separate session that sends no `Authorization` header, and are never logged.
 - Files (all under `data_dir("mywhoosh")` = `.pace/plugins/mywhoosh/` in the athlete folder):
   - `secrets/session.json` (0600): access token, its expiry, WhooshId.
@@ -174,9 +176,12 @@ It saves state after each remote step, so a failure halfway leaves the plan accu
   - `LoginType: 6` ("Device trust verification required") → `auth_required` with the hint: approve the MyWhoosh email for the new "Android device", then run `pace mywhoosh login` again.
   - "already logged in" (`LoginType: 4`) → `auth_required` with the hint: close the MyWhoosh app, wait a few minutes, log in again.
   - Other failures → `rejected` with MyWhoosh's message (never the password).
+- Every login hint names the athlete folder when there is one: "Ask the user to run `cd <folder> && pace mywhoosh login` in their own terminal" (as core does for Garmin), so the token and device id land in the folder's `.pace`.
 - `pace mywhoosh status` (read): logged in or not, token expiry, days left, and `renew_soon: true` when under 3 days remain. No network call by default.
 - `pace mywhoosh logout` (`local_write`, `--dry-run`): deletes the stored token; keeps the device id (deleting it would mean a new approval). There is no server-side logout.
-- Any call with a missing, expired or rejected (HTTP 401) token → `auth_required` with the hint to run `pace mywhoosh login`. No automatic re-login.
+- Any call with a missing, expired or rejected (HTTP 401) token → `auth_required` with the hint to run `pace mywhoosh login`. No automatic re-login. A 401 on the login call itself is `rejected` (wrong credentials), never the "run login" hint.
+- Other HTTP errors: 429 → `rate_limited`; 5xx → `network` (retryable); other 4xx → `rejected` with MyWhoosh's message.
+- Errors never contain a token, a password, a device id or a presigned URL: the presigned download maps every failure to a fixed message naming the call and the exception type only, and shape errors never echo response values.
 - The `userId` claim in the token is the WhooshId used in request bodies.
 
 ### Push and unpush
@@ -185,14 +190,15 @@ It saves state after each remote step, so a failure halfway leaves the plan accu
 
 Push, per session, under the push lock:
 
-1. `check_pushable`. A session already on MyWhoosh and not stale is skipped unless `--force` (as `plan push`).
+1. `check_pushable`. A session already on MyWhoosh is skipped unless it is stale, its stored `ftp` differs from MyWhoosh's current FTP (read in step 2), its workout was cleaned up, or `--force` is given. A **re-push** is a push of a session whose `remote.ids.workout_id` is not null.
 2. Read MyWhoosh's FTP (player data). Convert the workout (below). A conversion refusal is a `bad_args` for that session.
 3. Check slots (`my-credits`): if none is free and this is not a re-push, refuse with how many slots are in use and the hint to unpush or free sessions.
-4. On a re-push: delete the old calendar task first; the workout is then updated in place (same `Id`, verified free of credit cost), not deleted and recreated.
-5. Create the custom workout with a new unique `Id` (unix seconds, bumped until unused); on a re-push, overwrite the existing one under its own `Id`; poll the workout list every 2 s, up to 45 s, until it is visible; `mark_pushed(..., scheduled=False)`.
-6. Create the calendar task on the session's date; its `TaskId` comes back in the response; `mark_pushed(..., scheduled=True)`.
+4. On a re-push with a calendar task: delete the task, then save `task_id: null`, `status: "planned"`, so a failure later never leaves a session that looks pushed without a calendar entry.
+5. Choose the workout `Id`: the existing one on a re-push, else a new unique one (unix seconds, bumped until unused). **Save it before uploading** (`mark_pushed(ids={"workout_id": Id, "task_id": null, "ftp": ...}, active=True, snapshot=...)`), because MyWhoosh takes the client's `Id`: if the upload's answer is lost, a retry overwrites the same workout and an unpush deletes it, so nothing is orphaned.
+6. Upload (an in-place overwrite on a re-push, verified free of credit cost); poll the workout list every 2 s, up to 45 s, until the workout is listed with the uploaded `Name` and `Time`.
+7. Create the calendar task on the session's date; its `TaskId` comes back in the response; `mark_pushed(..., status="pushed")`.
 
-Unpush, per session: past sessions are refused (as `plan unpush`); delete the calendar task, then the workout (a missing one counts as gone); `clear_pushed`.
+Unpush, per session: past sessions are refused (as `plan unpush`); delete the calendar task, then the workout (a missing one counts as gone), polling the list until the workout is absent (deletes are asynchronous and can be lost); `clear_pushed`.
 
 The dry run shows, per session, the converted MyWhoosh workout, the calendar entry, the FTP used, and the slot count.
 
@@ -203,13 +209,14 @@ Only `sport: "cycling"` sessions are pushable. Calls marked (call) are mine, ope
 - **Power**: a step's watts divided by MyWhoosh's FTP at push time gives the step's fraction (`Power`), so the app holds exactly the planned watts. A watt range becomes its midpoint (ERG holds one target).
 - **Step types**: `interval`, `recovery`, `rest` with a power target → `E_Normal`. `warmup` with a power range → `E_WarmUp` ramp from low to high; `cooldown` with a power range → `E_CoolDown` ramp from high to low (call). A step with no target → `E_FreeRide`.
 - **Cadence target**: `Rpm` = the range midpoint, on an `E_FreeRide` step (call).
-- **HR target**: MyWhoosh cannot target heart rate; the step becomes `E_FreeRide` with an on-screen message naming the HR target (call).
+- **HR target** (bpm range or zone `z1`..`z5`): MyWhoosh cannot target heart rate; the step becomes `E_FreeRide` with an on-screen message naming the HR target ("HR 140-150", "HR zone 2") (call).
+- **Pace target** (the DSL allows one on any step): becomes `E_FreeRide` with a message naming the pace (call).
 - **Duration**: seconds. A **distance** step converts to time at pace's nominal ride speed (`workout.RIDE_KMH`, as `estimate_duration_s` does), with a message giving the distance (call). An **open** step (lap button) cannot be represented: the push is refused for that session with a hint to give the step a duration.
 - **Repeats**: expanded in order, nested repeats included; the steps of each repetition group share one `IntervalId`; step `Id`s are sequential from 1.
 - **Notes**: a step's `note` becomes a `WorkoutMessage` at offset 0.
 - **Text**: name from the session title, description from the workout description, else the session purpose, else the title; all transliterated to ASCII (accents stripped, dashes and quotes simplified); never empty.
 - **Totals**: `Time` = sum of steps; `TSS`, `IF`, `KJ` computed from the step fractions (free ride counted at 0.7), so MyWhoosh shows sensible numbers.
-- Workout JSON field values (`Mode: "E_Ride"`, `ERGMode`, `Type: "E_Custom"`, `DisplayType: "E_byWatts"`, `WorkoutSteps` mirroring `WorkoutStepsArray`, the `WokoutAssociationId` typo, and the rest) follow the MIT client's `build_workout`.
+- Workout JSON fields: as listed in API reference below (live-verified).
 
 #### Calendar entry
 
@@ -220,20 +227,20 @@ Start: the session date at 18:00 in the computer's local time zone, end = start 
 
 `pace mywhoosh sync [--since DATE] [--dry-run]`: a write.
 
-- **Which rides:** list activities newest first (`page` from 1, stop at `totalPages`, or once a page reaches rides older than the window). The window starts at the oldest ride recorded as `failed` in `synced.json`, else just after the newest ride recorded as `uploaded` or `noop`; with no record it is the last 30 days; `--since DATE` overrides it. Rides recorded as `uploaded` or `noop` are skipped; `failed` ones are tried again.
+- **Which rides:** list activities newest first (`page` from 1, stop at `totalPages`, or once a page reaches rides older than the window). The window starts at the oldest ride recorded as `failed` in `synced.json`, else just after the newest ride recorded as `uploaded`, `noop` or `unsyncable`; with no record it is the last 30 days; `--since DATE` overrides it. Rides recorded as `uploaded`, `noop` or `unsyncable` are skipped; `failed` ones are tried again.
 - **Dry run:** per new ride: start, title, duration, distance, and whether Garmin already has it (duplicate check without uploading). Plus the cleanup list below.
-- **Run:** for each ride, oldest first: request the download link, fetch it straight away (it expires in about a minute; on a 403 request a new link once), check `.FIT` at bytes 8 to 12 (gunzip first if it starts with `1f 8b`), write it to a temporary directory, `pace.upload.upload_file(path)`, delete the file. Per ride the result is `uploaded` (Garmin activity id), `noop` (what it duplicates) or `failed` (reason). One failure does not stop the others. Every ride is recorded in `synced.json` (`activityFileId` → outcome, Garmin id, start, and the reason for a failure); a `failed` ride keeps the window open at its start, so the next sync tries it again even after newer rides have synced.
+- **Run:** for each ride, oldest first: request the download link, fetch it straight away (it expires in about a minute; on a 403 request a new link once), check `.FIT` at bytes 8 to 12 (gunzip first if it starts with `1f 8b`), write it to a temporary directory, `pace.upload.upload_file(path)`, delete the file. Per ride the result is `uploaded` (Garmin activity id), `noop` (what it duplicates), `failed` (a transient error: `network`, `auth_required`, `rate_limited`, `internal`) or `unsyncable` (a permanent one: `bad_args` or `rejected`, e.g. a ride Garmin refuses). One failure does not stop the others. Every ride is recorded in `synced.json` (`activityFileId` → outcome, Garmin id, start, and the reason); a `failed` ride keeps the window open at its start, so the next sync tries it again even after newer rides have synced; an `unsyncable` one is reported once and skipped after.
 - Upload as is: no FIT repair (verified live: the session already has power, heart rate and cadence and is marked a virtual ride).
-- **Cleanup:** for each session on MyWhoosh whose workout still exists, delete the workout (not the calendar task) when its calendar task is `E_Completed` or its date is before today; then `mark_pushed` with `workout_id: null`, status unchanged. This frees the slot; the calendar keeps the record.
+- **Cleanup:** for each session on MyWhoosh whose workout still exists, delete the workout (not the calendar task) when its calendar task is `E_Completed` or its push horizon (`garmin_horizon`: the later of its date and its pushed date) is before today, local dates; poll until the workout is absent; then `mark_pushed` with `workout_id: null`, `active: false`, status unchanged. This frees the slot; the calendar keeps the record.
 
 ### Profile
 
-- `pace mywhoosh profile show` (read; a subcommand because the plugin contract refuses group callbacks that run on their own): MyWhoosh FTP and weight, pace's cycling FTP (CP of the current LT2 record, as `zones push --sport cycling` sends to Garmin) and the latest Garmin weigh-in, each with `in_sync`. Also lists future sessions on MyWhoosh whose stored `ftp` differs from MyWhoosh's current FTP (`repush`).
+- `pace mywhoosh profile show` (read; a subcommand because the plugin contract refuses group callbacks that run on their own): MyWhoosh FTP and weight, pace's cycling FTP (CP of the current LT2 record, as `zones push --sport cycling` sends to Garmin) and the latest Garmin weigh-in, each with `in_sync`. Also lists `repush`: future sessions on MyWhoosh whose stored `ftp` differs from the FTP MyWhoosh will have after this check-in (pace's FTP when `in_sync.ftp` is false, else MyWhoosh's current FTP). Their watts do not change; only the stored fractions must be recomputed.
 - `pace mywhoosh profile set [--ftp W] [--weight KG] [--dry-run]` (write): with no option it sets whichever of the two is out of sync, from pace. It reads the whole player record (`Action: 1052`), changes only `PlayerDataStruct.PlayerPersonalStruct.FtpPlayer` and `PlayerDataStruct.PlayerProfileStruct.Weight`, writes it back whole as one JSON string (`PUT`, `Action: 1051`), reads it again and checks that exactly those fields changed to the requested values; anything else is reported as an error with the differing paths.
-- Out of sync: FTP differs by 1 W or more (call); weight by 0.1 kg or more (the athlete's call).
+- Out of sync: FTP differs by 1 W or more (call); weight by 0.1 kg or more (the athlete's call), compared on values rounded to 0.01 so float noise never decides. `--weight` must be within 30..250 kg.
 - FTP guard: 50 to 600 W, as the MIT client.
 - Only `profile set` writes the profile; sync, push and every other command never do.
-- After an FTP change, the future MyWhoosh sessions in `repush` would ride at other watts than planned; the coach re-pushes them in the same yes.
+- After an FTP change, the future MyWhoosh sessions in `repush` would ride at other watts than planned; `profile set` returns that list too, and the coach re-pushes them in the same yes. `mywhoosh push` re-pushes them without `--force` (step 1).
 
 ### Coach (SKILL.md and plugin notes)
 
@@ -242,9 +249,10 @@ The plugin ships coach notes (`Plugin(notes=...)`), read through `pace schema my
 - When planning a ride, ask indoor or outdoor; push outdoor with `pace plan push`, indoor with `pace mywhoosh push`. `pushed_to` shows where a session is.
 - A stale session is re-pushed to where it already is.
 - Moving a ride (rain, or the sun comes out): run the unpush and push dry runs, show them as one move (`moves_from`), ask one yes, then unpush and push. If the push fails, say the session is now on neither and offer to retry.
-- **Check-in**, when the plugin is loaded: `pace mywhoosh status` (warn when `renew_soon`), `pace mywhoosh sync --dry-run`, `pace mywhoosh profile show`; show new rides, cleanup, profile drift and re-pushes together; one yes; then run `profile set` first (so re-pushes use the new FTP), then `sync`, then the re-pushes.
+- **Check-in**, when the plugin is loaded: `pace mywhoosh status` (warn when `renew_soon`), `pace mywhoosh sync --dry-run`, `pace mywhoosh profile show`; show new rides, cleanup, profile drift and the `repush` sessions together (their watts stay as planned; only MyWhoosh's stored fractions change); one yes; then run `profile set` first, then `sync`, then `pace mywhoosh push` on the `repush` ids (no `--force` needed).
 - `auth_required` from MyWhoosh drops only MyWhoosh for the session and passes the hint to the athlete (the generic plugin rule).
 - After a push or unpush, record it in the diary as for Garmin pushes.
+- `pace plan unpush ID --forget` only on the athlete's explicit decision, after saying the MyWhoosh workout and calendar entry stay behind.
 
 ### Tests
 
@@ -258,6 +266,32 @@ The plugin ships coach notes (`Plugin(notes=...)`), read through `pace schema my
 
 - `docs/PLUGINS.md`: the `remote` record, the three core functions, and the plugin as the worked example.
 - `plugins/pace-mywhoosh/README.md`: setup (login, device approval email), commands, limits (unofficial API, free slots, token lifetime), attribution.
+
+## API reference (exact requests, live-verified 2026-12-16)
+
+All bodies are JSON; `Authorization: Bearer <AccessToken>` on every call except login and presigned S3/CDN URLs (fetched with no auth header). `<uid>` is the token's `userId` claim; `<dev>` the plugin's device id; `<uuid>` a fresh uuid4 per request. Timeout 30 s.
+
+| Call | Method and URL | Body / params | Answer used |
+|---|---|---|---|
+| Login | `POST https://services.mywhoosh.com/http-service/api/login` (no auth) | `{"Username": email, "Password": pw, "Platform": "Android", "Action": 1001, "CorrelationId": <uuid>, "DeviceId": <dev>, "Authorization": ""}` | `Success`, `LoginType`, `Message`, `AccessToken`, `WhooshId` |
+| Profile read | `POST https://services.mywhoosh.com/http-service/v1/player/player-data` | `{"WhooshId": <uid>, "Action": 1052, "CorrelationId": <uuid>, "DeviceId": <dev>, "Authorization": ""}` | whole record (`PlayerDataStruct`, `PlayerGameData`) |
+| Profile write | `PUT` same URL | same keys with `"Action": 1051` plus `"PlayerData": json.dumps(<whole record>)` | HTTP 200, empty body |
+| Activity list | `POST https://service14.mywhoosh.com/v2/rider/profile/activities` | `{"page": n, "sortDate": "DESC"}` | `data.results`, `data.totalPages` |
+| Download link | `POST https://service14.mywhoosh.com/v2/rider/profile/download-activity-file` | `{"fileId": <activityFileId>, "key": <uid>}` | `data` = presigned URL (string), valid about 60 s |
+| Workout list | `GET https://coaching.mywhoosh.com/api/v2/client/custom-workout-upload/0` | none | `data.workoutZipUrl` (zip of one JSON per workout), `data.workoutCount`; HTTP 400 "No workouts found" = empty; the zip may 403/404 for a few seconds after a write |
+| Workout create / overwrite | `POST https://coaching.mywhoosh.com/api/v2/client/custom-workout-upload` | `{"SportsModeType": 0, "WorkoutsData": [<workout>]}` | HTTP 201 `{"status": true, ...}`; `status: false` with "credit" in `message` = no free slot |
+| Workout delete | `DELETE https://coaching.mywhoosh.com/api/v2/client/custom-workout-upload/0/<Id>` | none | `{"status": true, ...}` |
+| Credits | `GET https://coaching.mywhoosh.com/api/v2/client/my-credits` | none | `data.CurrentCredits` |
+| Task create | `POST https://service14.mywhoosh.com/v1/task/create` | `{"TaskId": "", "TaskType": "E_Simple_Workout", "TaskStartedTimeEpoc": <start>, "TaskTypeId": "<workout Id>", "CurDayId": "", "TaskState": "E_NotStarted", "DayNo": 0, "TaskEndEpochTime": <end>, "MapId": 0, "TaskName": name, "TaskDescription": desc, "TotalKilometers": 0, "TotalElevation": 0, "TSS": tss, "SportMode": "E_Cycling"}` (`Epoc` sic) | `data.TaskId` |
+| Task list | `GET https://service14.mywhoosh.com/v1/task/date-range-task-list` | params `startDate`, `endDate` (epoch s) | `data.taskList` |
+| Task delete | `DELETE https://service14.mywhoosh.com/v1/task/<TaskId>` | none | HTTP 200; 404 `TASK_NOT_FOUND_TASK_DELETION` = already gone |
+
+**Custom workout JSON** (keys and constant values as uploaded and read back live):
+`Id` (int, client-chosen, unique; same `Id` overwrites), `Name`, `Description` (ASCII, non-empty), `Mode: "E_Ride"`, `ERGMode: "E_ON"`, `IsRecovery: false`, `IsIntervals` (bool), `FTPMode: "E_NoFTP"`, `IsTT: false`, `IsTSS: false`, `IsIF: false`, `FTPMultiplier: 1`, `StressPoint: 0`, `Time` (s), `CustomTagDescription: ""`, `CategoryId: 1`, `SubcategoryId: 0`, `Type: "E_Custom"`, `DisplayType: "E_byWatts"`, `StepCount`, `IsFavorite: false`, `CompletedCount: 0`, `WorkoutStepsArray` (steps), `WorkoutSteps` (`{str(step Id): step}`), `WorkoutstepsTMap: []`, `WokoutAssociationId: 0` (sic), `AuthorName: "pace"`, `TSS`, `IF`, `KJ`, `IsVODAvailable: false`, `Environment: "E_Outside"`, `ScheduledDate: ""`.
+
+**Step:** `{"IntervalId": int (0 = none), "StepType": "E_Normal" | "E_WarmUp" | "E_CoolDown" | "E_FreeRide", "Id": int (1-based), "WorkoutMessage": [{"Id": 1.., "Time": s offset in the step, "Message": ascii}], "Rpm": int (0 = none), "Power": fraction, "Pace": 0, "StartPower": fraction, "EndPower": fraction, "Time": int s, "IsManualGrade": false, "ManualGradeValue": 0, "ShowAveragePower": true, "FlatRoad": 0}`. `E_Normal` uses `Power` (ramps 0); ramps use `StartPower`/`EndPower` (`Power` 0); free ride uses none.
+
+These shapes were taken from the MIT client derbauer97/mywhoosh-mcp (`Copyright (c) 2026 derbauer97`) and checked live; no other source is needed to build the plugin.
 
 ## Live findings (2026-12-16)
 
@@ -291,6 +325,8 @@ The plugin ships coach notes (`Plugin(notes=...)`), read through `pace schema my
 - Warmup and cooldown power ranges become ramps; other ranges their midpoint.
 - HR-target steps become free ride with an on-screen HR message; distance steps convert to time at the nominal ride speed; open steps refuse the push.
 - Calendar entries at 18:00 local time.
+- HR and pace targets become free ride with an on-screen message.
+- `remote.active` lets `plan new` refuse while a plugin still holds a slot for any session, past ones included.
 - FTP out of sync at 1 W.
 - First sync window 30 days; a failed ride holds the window open until it syncs.
 - Cleanup frees a workout when its calendar task is completed or its day has passed.
