@@ -279,14 +279,15 @@ The plugin ships coach notes (`Plugin(notes=...)`), read through `pace schema my
 - **Update in place** (same `Id`, new name): HTTP 201; visible within 2 s; one copy; **credits unchanged**. So a re-push can overwrite its workout instead of delete and create.
 - **Calendar create** (`POST .../v1/task/create`): HTTP 200; **the response `data` carries the new `TaskId`** (and echoes the task), so no list-and-match is needed. The task lists on that day with `TaskState: "E_NotStarted"`.
 - **Profile write** (`PUT player-data`, `Action: 1051`, whole record unchanged as one JSON string): HTTP 200, empty body; read back with all 123 leaf fields identical.
+- **The athlete checked the test workout in the app**: watts, ramps, free ride and messages as planned.
+- **Workout delete** of the test workout: credits back to 10, list empty.
 - **Ride sync to Garmin**: four MyWhoosh FITs downloaded; `upload_file` flagged the three already on Garmin as duplicates and uploaded the fourth. On Garmin: type `virtual_ride`, manufacturer MYWHOOSH, name as given, average and max HR, average, max and normalized power, average and max cadence all present. No Training Effect or Load (expected: non-goal).
 
 ## Live verification still to do (each write needs the athlete's OK)
 
 Do these at the start of the build, before the code that depends on them:
 
-1. The athlete checks the test workout in the app (watts, ramps, free ride, messages) and on tomorrow's calendar.
-2. Delete the test calendar task (`DELETE .../v1/task/{id}`) and the workout; credit back to 10.
+1. Calendar delete (`DELETE .../v1/task/{id}`) on a task that still exists. In the first check the test task had already disappeared from the calendar when the delete ran, which returned HTTP 404 `TASK_NOT_FOUND_TASK_DELETION`. So a 404 with that code counts as "already gone", but a successful delete has not been seen yet.
 
 ## Calls made (open to correction)
 
