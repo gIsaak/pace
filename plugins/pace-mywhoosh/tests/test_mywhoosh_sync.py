@@ -330,7 +330,7 @@ def test_ride_failing_three_syncs_becomes_unsyncable(wh, up) -> None:
     for n in (1, 2, 3):
         out = _sync()
         outcomes.append(out["rides"][0]["outcome"])
-        assert _synced()["rides"]["a"]["attempts"] == n
+        assert _synced()["rides"]["a"]["attempts"] == n and _synced()["rides"]["a"]["failures"] == n
     assert outcomes == ["failed", "failed", "unsyncable"]
     assert _synced()["rides"]["a"]["outcome"] == "unsyncable"
     rides.links.clear()
@@ -378,13 +378,91 @@ def test_sync_401_mid_batch_records_done_rides(wh, up) -> None:
                             ride("a", TODAY - timedelta(days=3))])
     rides.link_answer = lambda fid: resp(401, json={"message": "Unauthorized"}) if fid != "a" else None
     out = _sync()
-    assert [(r["file_id"], r["outcome"]) for r in out["rides"]] == [("a", "uploaded"), ("b", "failed"),
-                                                                       ("c", "failed")]
-    for r in out["rides"][1:]:
-        assert r["error"]["code"] == "auth_required" and "pace mywhoosh login" in r["error"]["hint"]
+    # the batch stops at b: a stays recorded, b and c are untouched (not counted)
+    assert [(r["file_id"], r["outcome"]) for r in out["rides"]] == [("a", "uploaded"), ("b", "failed")]
+    assert rides.links == ["a", "b"]
+    for e in (out["rides"][1]["error"], out["error"]):
+        assert e["code"] == "auth_required" and "pace mywhoosh login" in e["hint"]
     rec = _synced()["rides"]
     assert rec["a"]["outcome"] == "uploaded" and rec["a"]["garmin_id"] == 9001
-    assert rec["b"]["outcome"] == "failed" and rec["c"]["outcome"] == "failed"
+    assert set(rec) == {"a"}
+
+
+def test_garmin_auth_stops_batch_counts_nothing_skips_cleanup(wh, up) -> None:
+    rides = Rides(wh.http, [ride("b", TODAY - timedelta(days=1)), ride("a", TODAY - timedelta(days=3))])
+    up.answers["a"] = [PaceError("auth_required", "Garmin login expired", hint="Run pace login.")] * 3
+    sid = _add((TODAY - timedelta(days=2)).isoformat())
+    _on_mywhoosh(wh, sid, wid=1700000020)
+    for _ in range(3):
+        rides.links.clear()
+        out = _sync()
+        assert out["error"]["code"] == "auth_required" and out["error"]["hint"] == "Run pace login."
+        assert [(r["file_id"], r["outcome"]) for r in out["rides"]] == [("a", "failed")]
+        assert rides.links == ["a"]  # b never reached
+        assert out["cleanup"] == [] and any("leanup skipped" in w for w in out["warnings"])
+        assert not (pace_mywhoosh.data_dir() / sync.SYNCED).exists()
+    assert 1700000020 in wh.workouts and not any(m == "DELETE" for m, _, _ in wh.http.calls)
+    # the login is back: both rides sync, cleanup runs
+    out = _sync()
+    assert out["error"] is None
+    assert [(r["file_id"], r["outcome"]) for r in out["rides"]] == [("a", "uploaded"), ("b", "uploaded")]
+    assert [c["session_id"] for c in out["cleanup"]] == [sid]
+
+
+def test_network_three_times_stays_failed(wh, up) -> None:
+    rides = Rides(wh.http, [ride("a", TODAY - timedelta(days=3))])
+    up.answers["a"] = [PaceError("network", "timeout"), PaceError("rate_limited", "429"),
+                       PaceError("network", "timeout")]
+    for _ in range(3):
+        out = _sync()
+        assert out["rides"][0]["outcome"] == "failed" and out["error"] is None
+        assert _synced()["rides"]["a"]["outcome"] == "failed"
+        assert _synced()["rides"]["a"]["failures"] == 0
+    rides.links.clear()
+    out = _sync()
+    assert rides.links == ["a"] and out["rides"][0]["outcome"] == "uploaded"
+
+
+def test_vanished_failed_ride_becomes_unsyncable(wh, up) -> None:
+    b_day = TODAY - timedelta(days=1)
+    rides = Rides(wh.http, [ride("b", b_day), ride("a", TODAY - timedelta(days=3))])
+    up.answers["a"] = [PaceError("internal", "odd answer")]
+    _sync()
+    assert _synced()["rides"]["a"]["outcome"] == "failed"
+    # a is gone from MyWhoosh; x is new, w old
+    rides.rides = [ride("b", b_day), ride("x", TODAY - timedelta(days=2)), ride("w", TODAY - timedelta(days=5))]
+    rides.per_page = 1
+    # a pass that stops before a's start (--since, x already older) leaves it alone
+    rides.pages.clear()
+    out = _sync(since=b_day)
+    assert rides.pages == [1, 2]
+    assert out["rides"] == [] and _synced()["rides"]["a"]["outcome"] == "failed"
+    # a dry run reports it, records nothing
+    before = (pace_mywhoosh.data_dir() / sync.SYNCED).read_bytes()
+    out = _sync(dry_run=True)
+    assert [(r["file_id"], r["outcome"]) for r in out["rides"]] == [("a", "unsyncable"), ("x", "would_upload")]
+    assert (pace_mywhoosh.data_dir() / sync.SYNCED).read_bytes() == before
+    # a pass that reached its start without seeing it: unsyncable, reported once
+    out = _sync()
+    assert [(r["file_id"], r["outcome"]) for r in out["rides"]] == [("a", "unsyncable"), ("x", "uploaded")]
+    rec = _synced()["rides"]["a"]
+    assert rec["outcome"] == "unsyncable" and rec["reason"] == "no longer listed on MyWhoosh"
+    assert sync.window_start(_synced(), None, TODAY) > datetime.fromisoformat(_z(b_day).replace(".000", ""))
+    assert _sync()["rides"] == []
+
+
+def test_vanished_ride_seen_reached_by_older_ride(wh, up) -> None:
+    # the pass stops on a page that reaches a ride older than the failed one: that counts as reached
+    rides = Rides(wh.http, [ride("c", TODAY - timedelta(days=1)), ride("a", TODAY - timedelta(days=3)),
+                            ride("z", TODAY - timedelta(days=40))], per_page=1)
+    up.answers["a"] = [PaceError("internal", "odd answer")]
+    _sync()
+    rides.rides = [ride("c", TODAY - timedelta(days=1)), ride("z", TODAY - timedelta(days=40)),
+                   ride("y", TODAY - timedelta(days=41))]
+    rides.pages.clear()
+    out = _sync()
+    assert rides.pages == [1, 2]
+    assert [(r["file_id"], r["outcome"]) for r in out["rides"]] == [("a", "unsyncable")]
 
 
 def test_list_error_fails_the_command(wh, up) -> None:

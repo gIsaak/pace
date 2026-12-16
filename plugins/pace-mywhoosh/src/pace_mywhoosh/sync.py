@@ -10,6 +10,7 @@ import gzip
 import re
 import tempfile
 import zlib
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as dtime
 from pathlib import Path
@@ -24,6 +25,8 @@ FIRST_WINDOW_DAYS = 30
 SYNCED = "synced.json"
 MAX_FAILED_SYNCS = 3
 PERMANENT = ("bad_args", "rejected", "endpoint_unavailable")
+COUNTED = ("internal", "not_found")  # errors about the ride itself; only these count toward MAX_FAILED_SYNCS
+GONE = "no longer listed on MyWhoosh"
 DONE = ("uploaded", "noop", "unsyncable")
 FIT_NAME = "mywhoosh-ride.fit"
 _EMPTY: dict[str, Any] = {"rides": {}}
@@ -99,10 +102,21 @@ def _fid_ok(fid: Any) -> bool:
     return (isinstance(fid, str) and fid.strip() != "") or (isinstance(fid, int) and not isinstance(fid, bool))
 
 
-def _list_new(sess: auth.Session, record: dict[str, Any], window: datetime,
-              warnings: list[str]) -> list[tuple[Any, dict[str, Any], datetime]]:
-    """New rides in the window, oldest first, as (activityFileId, item, start)."""
+@dataclass
+class _Pass:
+    """One listing pass: the new rides (oldest first), every file id seen, and how far back it reached."""
+
+    new: list[tuple[Any, dict[str, Any], datetime]]
+    seen: set[str]
+    reached: datetime | None  # the oldest start listed; None when no ride was listed
+
+
+def _list_new(sess: auth.Session, record: dict[str, Any], window: datetime, warnings: list[str]) -> _Pass:
+    """List rides newest first until `totalPages`, an empty page, or a page reaching past the window."""
     found: dict[str, tuple[Any, dict[str, Any], datetime]] = {}
+    seen: set[str] = set()
+    oldest: datetime | None = None
+    complete = False
     unusable = 0
     page = 1
     while True:
@@ -113,18 +127,50 @@ def _list_new(sess: auth.Session, record: dict[str, Any], window: datetime,
             if not _fid_ok(fid) or start is None:
                 unusable += 1
                 continue
+            seen.add(str(fid))
+            oldest = start if oldest is None else min(oldest, start)
             if start < window:
                 older = True
                 continue
             if record["rides"].get(str(fid), {}).get("outcome") not in DONE:
                 found.setdefault(str(fid), (fid, item, start))
-        if older or not data["results"] or page >= data["totalPages"]:
+        if not data["results"] or page >= data["totalPages"]:
+            complete = True
+            break
+        if older:
             break
         page += 1
     if unusable:
         warnings.append(f"{unusable} ride(s) in the MyWhoosh activity list have no activityFileId or start time;"
                         " skipped.")
-    return sorted(found.values(), key=lambda x: x[2])
+    reached = datetime.min.replace(tzinfo=UTC) if complete else oldest
+    return _Pass(sorted(found.values(), key=lambda x: x[2]), seen, reached)
+
+
+def _vanished(record: dict[str, Any], listing: _Pass) -> list[str]:
+    """`failed` rides the pass reached (listed something older, or every page) without seeing them."""
+    out = []
+    for key, e in record["rides"].items():
+        start = _parse_start(e.get("start"))
+        if e.get("outcome") != "failed" or key in listing.seen or start is None or listing.reached is None:
+            continue
+        if listing.reached < start:
+            out.append(key)
+    return sorted(out, key=lambda k: record["rides"][k]["start"])
+
+
+def _drop_vanished(record: dict[str, Any], keys: list[str], dry_run: bool) -> list[dict[str, Any]]:
+    entries = []
+    for key in keys:
+        e = record["rides"][key]
+        entries.append({"file_id": key, "start": e.get("start"), "title": e.get("title"), "duration": None,
+                        "distance_km": None, "outcome": "unsyncable", "garmin_id": None, "duplicate_of": None,
+                        "error": {"code": "not_found", "http": None, "message": f"ride {key}: {GONE}",
+                                  "hint": None}})
+        if not dry_run:
+            record["rides"][key] = {**e, "outcome": "unsyncable", "reason": GONE}
+            store.save_json(_path(), record)
+    return entries
 
 
 def _duration(value: Any) -> str | None:
@@ -177,22 +223,39 @@ async def _upload(sess: auth.Session, tmp: Path, fid: Any, title: str | None, dr
         path.unlink(missing_ok=True)
 
 
+class _Stop(Exception):
+    """The login (MyWhoosh or Garmin) is gone: the batch stops; the ride is not recorded."""
+
+    def __init__(self, exc: PaceError, entry: dict[str, Any]) -> None:
+        super().__init__(exc.message)
+        self.exc, self.entry = exc, entry
+
+
 async def _sync_ride(sess: auth.Session, tmp: Path, record: dict[str, Any], fid: Any, item: dict[str, Any],
                      start: datetime, dry_run: bool, warnings: list[str]) -> dict[str, Any]:
+    """Sync one ride and record it. Only errors about the ride itself (COUNTED) count toward the
+    MAX_FAILED_SYNCS that make it unsyncable; `auth_required` raises `_Stop` with nothing recorded."""
     entry = _ride_entry(fid, item, start)
     key = entry["file_id"]
     before = record["rides"].get(key) or {}
     attempts = (before.get("attempts") if _num(before.get("attempts")) else 0) + 1
+    failures = before.get("failures") if _num(before.get("failures")) else 0
     reason = None
     try:
         res = await _upload(sess, tmp, fid, entry["title"], dry_run)
     except PaceError as exc:
         entry["error"] = _err(exc)
-        permanent = exc.code in PERMANENT
-        entry["outcome"] = "unsyncable" if permanent or attempts >= MAX_FAILED_SYNCS else "failed"
+        entry["outcome"] = "failed"
+        if exc.code == "auth_required":
+            raise _Stop(exc, entry) from None
         reason = f"{exc.code}: {exc.message}"
-        if entry["outcome"] == "unsyncable" and not permanent:
-            reason = f"failed on {attempts} syncs; last {reason}"
+        if exc.code in PERMANENT:
+            entry["outcome"] = "unsyncable"
+        elif exc.code in COUNTED:
+            failures += 1
+            if failures >= MAX_FAILED_SYNCS:
+                entry["outcome"] = "unsyncable"
+                reason = f"failed on {failures} syncs; last {reason}"
     else:
         if dry_run:
             payload = res.get("payload") or {}
@@ -207,7 +270,8 @@ async def _sync_ride(sess: auth.Session, tmp: Path, record: dict[str, Any], fid:
     if not dry_run:
         record["rides"][key] = {"outcome": entry["outcome"], "garmin_id": entry["garmin_id"],
                                 "duplicate_of": entry["duplicate_of"], "start": entry["start"],
-                                "title": entry["title"], "reason": reason, "attempts": attempts}
+                                "title": entry["title"], "reason": reason, "attempts": attempts,
+                                "failures": failures}
         store.save_json(_path(), record)
     return entry
 
@@ -302,18 +366,30 @@ def _cleanup(sess: auth.Session, today: date, dry_run: bool, warnings: list[str]
 
 async def sync(*, since: date | None, dry_run: bool, today: date) -> dict[str, Any]:
     """Sync new rides (oldest first), then free used workout slots. A dry run uploads, deletes and records
-    nothing; it downloads the rides only for Garmin's duplicate check."""
+    nothing; it downloads the rides only for Garmin's duplicate check. A missing or expired login stops the
+    batch: what ran is returned with `error` set, and cleanup is skipped."""
     sess = auth.session()
     warnings: list[str] = []
     record = _load()
-    new = _list_new(sess, record, window_start(record, since, today), warnings)
-    rides = []
-    if new:
+    listing = _list_new(sess, record, window_start(record, since, today), warnings)
+    rides = _drop_vanished(record, _vanished(record, listing), dry_run)
+    error = None
+    if listing.new:
         with tempfile.TemporaryDirectory(prefix="pace-mywhoosh-") as tmp:
-            for fid, item, start in new:
-                rides.append(await _sync_ride(sess, Path(tmp), record, fid, item, start, dry_run, warnings))
-    out: dict[str, Any] = {"rides": rides, "cleanup": _cleanup(sess, today, dry_run, warnings),
-                           "warnings": warnings}
+            for fid, item, start in listing.new:
+                try:
+                    rides.append(await _sync_ride(sess, Path(tmp), record, fid, item, start, dry_run, warnings))
+                except _Stop as stop:
+                    rides.append(stop.entry)
+                    error = _err(stop.exc)
+                    break
+    if error is None:
+        cleanup = _cleanup(sess, today, dry_run, warnings)
+    else:
+        cleanup = []
+        warnings.append("Cleanup skipped: the batch stopped on a missing or expired login (see error); rides not"
+                        " reached are untouched and sync on the next run.")
+    out: dict[str, Any] = {"rides": rides, "cleanup": cleanup, "warnings": warnings, "error": error}
     if dry_run:
         out["dry_run"] = True
     return out
