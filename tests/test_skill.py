@@ -143,8 +143,27 @@ def test_span_checker_catches_drift() -> None:
 def test_writes_section_complete() -> None:
     writes = _section(SKILL.read_text(), "## Writes")
     missing = [n for n, c in _commands().items()
-               if (c.get("write") or c.get("local_write")) and not _mentions(writes, n)]
+               if not c.get("plugin") and (c.get("write") or c.get("local_write")) and not _mentions(writes, n)]
     assert not missing, missing
+
+
+def test_skill_mentions_plugins() -> None:
+    skill = SKILL.read_text()
+    before = skill.split("\n## Presenting data\n", 1)[0]
+    for phrase in ('`"plugin"`', "`pace schema <name>`", "human_only", "never relax", "the loaded extensions"):
+        assert phrase in before, phrase
+    first = next(ln for ln in _section(skill, "## Writes").splitlines() if ln.strip())
+    assert "plugin" in first
+
+
+def test_auth_required_rules_scoped() -> None:
+    """Garmin's auth_required stops the session; a plugin's only drops that plugin, and the session goes on."""
+    skill = SKILL.read_text()
+    [start_rule] = [ln for ln in _section(skill, "## Session start").splitlines() if "auth_required" in ln]
+    [error_rule] = [ln for ln in _section(skill, "## Data access").splitlines() if ln.startswith("- `auth_required`")]
+    assert "Garmin" in start_rule and "Garmin" in error_rule
+    [plugin_rule] = [ln for ln in skill.splitlines() if "plugin command's `auth_required`" in ln]
+    assert "carry on without that plugin" in plugin_rule
 
 
 def test_session_start_spans() -> None:
@@ -423,3 +442,23 @@ def test_session_start_asks_about_the_folder_before_login_and_intake():
     intake = lines.index(_line_with(lines, "Empty data is normal", "Intake"))
     assert folder < login < intake, (folder, login, intake)
     assert "in place of the login message" in lines[folder]
+
+
+def test_skill_mentions_push_destinations():
+    text = SKILL.read_text()
+    assert "pushed_to" in text and "moves_from" in text
+    assert len(text.splitlines()) <= 250
+    assert "pace mywhoosh" not in text
+
+
+def test_stale_rule_repushes_where_it_is() -> None:
+    text = SKILL.read_text()
+    [rule] = [ln for ln in text.splitlines() if ln.startswith("A changed pushed session becomes `stale`")]
+    assert "pushed_to" in rule and "pace plan push ID" in rule and "plugin" in rule
+    assert len(text.splitlines()) <= 250 and "pace mywhoosh" not in text
+
+
+def test_reference_plan_remove_and_unpush_wording() -> None:
+    rows = {ln.split("|")[2].strip(): ln for ln in REF.read_text().splitlines() if ln.startswith("| plan |")}
+    assert "any pushed session" in rows["`pace plan remove`"]
+    assert "--forget" in rows["`pace plan unpush`"] and "plugin" in rows["`pace plan unpush`"]

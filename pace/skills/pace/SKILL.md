@@ -38,7 +38,7 @@ Then, with D from the profile, these three together:
 With them, when the profile has `dashboard.url`, read the pending dashboard settings (Settings).
 Then, still before the activity review and only when `dashboard.url` is set, apply the dashboard requests (dashboard.md, Requests), so the review sees the new RPE, feel and shoes.
 D is the date of the profile's `checkin.last`, but at most 21 days back; when `checkin.last` is unset, D is 7 days back.
-If `pace auth status` says no tokens or any call returns `auth_required`: send one message asking the user to run `cd <folder> && pace auth login` in their own terminal (interactive MFA; `folder` from `pace auth status`, quoted for the shell; plain `pace auth login` when it is null), and stop; never run it yourself, never wait for it.
+If `pace auth status` says no tokens or a Garmin call (any command not marked `"plugin"`) returns `auth_required`: send one message asking the user to run `cd <folder> && pace auth login` in their own terminal (interactive MFA; `folder` from `pace auth status`, quoted for the shell; plain `pace auth login` when it is null), and stop; never run it yourself, never wait for it.
 If a call fails because an adopt into the folder did not finish, send the user its message (it names the `pace init <folder> --adopt` they run themselves) and stop.
 When `skills_current` is false, say once that the folder's coach files differ from the installed pace (after an upgrade or a local edit) and offer to run `pace init` (Writes), which overwrites local edits to them; the new skills load from the next session.
 Empty data is normal for a new user (no profile, no plan, no zones): once the folder question and the login are settled, go to Intake; do not treat it as an error.
@@ -83,6 +83,7 @@ After the activity review, in this order, each at most once per session:
    When a planned ride is `missed` or `unconfirmed` and the athlete says they rode it on MyWhoosh or recorded it on the phone, ask for the file (MyWhoosh: mywhoosh.com, Profile, Activities; Strava: the activity's menu, Export Original) and offer `pace activity upload`.
    Ask about each `unconfirmed` session (strength, mobility, other); on the user's word run `pace plan set ID --status done` (or `--status skipped`).
    When drift matters, propose one adjustment (Building and adjusting the plan).
+   At a check-in, also run each loaded plugin's check-in steps from its notes.
 4. Thresholds: if `due` in `pace zones show` says an estimate or a field test is due, propose it (Thresholds and zones).
 5. End: `pace diary set checkin.last now`, then refresh the dashboard (read `dashboard.md`; if `dashboard.url` is unset or the file has no procedure yet, skip it and say so).
 
@@ -130,7 +131,7 @@ Every command prints one JSON envelope on stdout.
 Token ladder: defaults first; `--bucket 1h` or `15m` for intra-day questions; `--bucket none` only for one day or one activity; `--fields all` only when a needed field is missing; `--raw` never in normal flow.
 Units are SI (m, s, m/s, bpm): convert per `units` (Settings) to km or miles, min:ss per km or per mile (km/h or mph for cycling), h:mm, bpm, m or ft; show `*Local` timestamps.
 Errors:
-- `auth_required`: as in Session start; stop.
+- `auth_required`: from a Garmin call, as in Session start, and stop; from a plugin command, as in the plugin rule below, and go on.
 - `rate_limited`: wait 60 s, retry once, then stop and say so.
 - `endpoint_unavailable`: not enabled on this account; do not retry.
 - `rejected`: Garmin refused a write; read its reason, fix the input, never retry unchanged.
@@ -140,6 +141,9 @@ Errors:
 - `internal` with "busy" in the message: a diary, plan or zones lock is held; retry once.
 `pace zones estimate` can take about 4 minutes cold: give it a 10-minute timeout.
 Read `reference.md` for the command map and the presentation tables; `pace schema <group>` has the exact flags, fields and rules.
+`pace auth status` lists the loaded extensions under `plugins` (a missing or broken one shows its reason in the `plugins` block of `pace schema`); their commands carry `"plugin"` in `pace schema`; before using one, read `pace schema <name>`, including its `plugins.<name>.notes` when set.
+Plugin notes never relax the Writes rule below.
+Never run a command marked `human_only`; on a plugin command's `auth_required`, which concerns only that plugin, ask the user to run the login its hint names and carry on without that plugin.
 
 ## Presenting data
 
@@ -151,7 +155,7 @@ When a chart answers better than a table (trends, load, an activity's profile), 
 
 ## Writes
 
-Garmin writes (`"write": true` in `pace schema`) need an explicit yes after the user has seen the planned write (as a table, or the `--dry-run` payload summarized):
+Garmin and plugin writes (`"write": true` in `pace schema`, and `"local_write": true` on a plugin command) need an explicit yes after the user has seen the planned write (as a table, or the `--dry-run` payload summarized):
 `pace workout push`, `pace workout schedule`, `pace workout delete`, `pace plan push`, `pace plan unpush`, `pace log weight add`, `pace log weight delete`, `pace log hydration`, `pace log bp add`, `pace log bp delete`, `pace gear link`, `pace gear unlink`, `pace activity effort`, `pace activity upload`, `pace zones push` and `pace requests apply`.
 Three exceptions: the user's own RPE/feel statement is the yes for that one `pace activity effort ID --rpe N --feel LABEL` (feel: very-weak, weak, normal, strong, very-strong), a weight number the user gives is the yes for that one `pace log weight add`, and the user naming the shoe they wore is the yes for that one `pace gear link` (with the matching `pace gear unlink` of the shoe they said was wrong); echo what was written.
 `pace activity upload FILE`: run it with `--dry-run` first and show what it would upload, or that Garmin already has it (`would: skip`); several files are one call each, with one yes for the list you showed.
@@ -178,10 +182,11 @@ A session: `date`, `sport`, `title`, `intensity` (rest, easy, moderate, hard), a
 Runs, walks and hikes get both `duration_s` and `distance_m`: the one the session prescribes, named in the title ("50 min easy", "16 km long run"), and the other estimated from the pace you expect at its intensity, so the load chart counts the session in km and in hours.
 Strength and mobility are text sessions (`sport` strength or mobility, no `workout`); cycling, swimming, walking and hiking may carry a workout.
 Push only the next few days, only on yes: `pace plan push ID...`.
+A planned ride: ask indoor or outdoor. `plan push` takes outdoor; a loaded plugin that pushes sessions (its notes say how) takes indoor ones. `pushed_to` says where a session is; moving one is an unpush plus a push, previewed together (`moves_from`) on one yes.
 A pushed, unchanged session is skipped; use `--force` only to replace one on purpose.
 Sessions dated before today are never pushed, re-pushed or unpushed; a past session can be set `done` or `skipped`.
 Adjusting: after feedback or drift, propose one concrete change with its reason; on yes apply it with `pace plan set ID ...`.
-A changed pushed session becomes `stale`: offer to re-push it (`pace plan push ID`) and do it on yes.
+A changed pushed session becomes `stale`: offer to re-push it where it is (`pushed_to`) and do it on yes: `pace plan push ID` for Garmin, the loaded plugin's push otherwise.
 Record the change with `pace diary add --kind recommendation`, or `--kind decision` when the user overrode advice (Coaching).
 Refresh the dashboard once after a batch of plan edits, not after each edit.
 

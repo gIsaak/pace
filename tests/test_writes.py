@@ -7,7 +7,7 @@ import pytest
 from pace.api import ApiError
 from pace.cache import Cache
 from pace.envelope import PaceError
-from pace.writes import WriteSpec, run_write
+from pace.writes import WriteSpec, run_call, run_write
 
 
 @pytest.fixture(autouse=True)
@@ -93,3 +93,73 @@ async def test_cache_failure_does_not_fail_a_completed_write(fake_api, monkeypat
     monkeypatch.setattr(Cache, "invalidate", boom)
     res = await run_write(_spec(), dry_run=False)
     assert res.data == {"action": "create", "resource": "workout", "id": 77, "echo": {"name": "x"}}
+
+
+def _counting_call(resp):
+    state = {"awaited": 0}
+
+    async def call():
+        state["awaited"] += 1
+        return resp
+
+    return call, state
+
+
+@pytest.mark.asyncio
+async def test_run_call_dry_run_does_not_call() -> None:
+    call, state = _counting_call({"id": 9})
+    res = await run_call(call, resource="demo_item", action="create", payload={"a": 1}, dry_run=True)
+    assert res.data == {"dry_run": True, "payload": {"a": 1}}
+    assert state["awaited"] == 0
+
+
+@pytest.mark.asyncio
+async def test_run_call_success_shape() -> None:
+    call, _ = _counting_call({"id": 9})
+    res = await run_call(call, resource="demo_item", action="create", payload={"a": 1}, echo={"a": 1},
+                         id_of=lambda r: r["id"], dry_run=False)
+    assert res.data == {"action": "create", "resource": "demo_item", "id": 9, "echo": {"a": 1}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resp,id_of", [({"id": 9}, None), (None, lambda r: r["id"])])
+async def test_run_call_id_none(resp, id_of) -> None:
+    call, _ = _counting_call(resp)
+    res = await run_call(call, resource="demo_item", action="create", payload={}, id_of=id_of, dry_run=False)
+    assert res.data["id"] is None
+
+
+@pytest.mark.asyncio
+async def test_run_call_error_propagates() -> None:
+    err = PaceError("rejected", "no")
+
+    async def call():
+        raise err
+
+    with pytest.raises(PaceError) as exc:
+        await run_call(call, resource="demo_item", action="create", payload={}, dry_run=False)
+    assert exc.value is err
+
+
+@pytest.mark.asyncio
+async def test_run_call_does_not_use_garmin(monkeypatch) -> None:
+    async def boom(*a, **k):
+        pytest.fail("run_call must not touch Garmin")
+
+    monkeypatch.setattr("pace.writes.safe_call", boom)
+    call, _ = _counting_call({"id": 1})
+    res = await run_call(call, resource="demo_item", action="create", payload={}, dry_run=False)
+    assert res.data["resource"] == "demo_item"
+
+
+@pytest.mark.asyncio
+async def test_run_call_id_of_error_keeps_the_landed_write(monkeypatch, capsys) -> None:
+    """`id_of` runs after the write landed, so its error is logged and the id is null; the result stays ok."""
+    monkeypatch.setattr("pace.envelope.VERBOSE", True)
+    call, state = _counting_call({"other": 1})
+    res = await run_call(call, resource="demo_item", action="create", payload={}, echo={"a": 1},
+                         id_of=lambda r: r["id"], dry_run=False)
+    assert res.data == {"action": "create", "resource": "demo_item", "id": None, "echo": {"a": 1}}
+    assert state["awaited"] == 1
+    out, err = capsys.readouterr()
+    assert out == "" and "KeyError" in err

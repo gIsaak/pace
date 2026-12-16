@@ -2,6 +2,12 @@ version = 1
 revision = 5
 requires-python = ">=3.14"
 
+[manifest]
+members = [
+    "pace-cli",
+    "pace-mywhoosh",
+]
+
 [[package]]
 name = "annotated-doc"
 version = "0.0.4"
@@ -482,6 +488,21 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=0.23" },
     { name = "ruff", specifier = ">=0.15.13" },
     { name = "ty", specifier = ">=0.0.35" },
+]
+
+[[package]]
+name = "pace-mywhoosh"
+version = "0.1.0"
+source = { editable = "plugins/pace-mywhoosh" }
+dependencies = [
+    { name = "pace-cli" },
+    { name = "requests" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pace-cli", editable = "." },
+    { name = "requests", specifier = ">=2" },
 ]
 
 [[package]]

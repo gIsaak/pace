@@ -157,3 +157,9 @@ def test_no_power_gives_null_power_actuals() -> None:
     s = sessions_of(out)
     for actual in (s[1]["actual"], s[2]["actual"]):  # a run without power, and a stub
         assert actual["avg_power_w"] is None and actual["norm_power_w"] is None and actual["power_zones_s"] is None
+
+
+def test_match_rows_carry_pushed_to() -> None:
+    out = match([sess(1), sess(2, garmin={"workout_id": 5}),
+                 sess(3, remote={"plugin": "mywhoosh", "active": True, "ids": {}})], [], today=TODAY)
+    assert {i: s["pushed_to"] for i, s in sessions_of(out).items()} == {1: None, 2: "garmin", 3: "mywhoosh"}

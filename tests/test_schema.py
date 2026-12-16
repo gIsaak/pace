@@ -263,3 +263,8 @@ def test_activity_upload_entry() -> None:
     result = data["writes"]["result"]
     assert "activity" in result["resource"].split(" | ") and "noop" in result["action"]
     assert "activity upload" in data["writes"]["dry_run"] and "activity upload" in data["writes"]["idempotency"]
+
+
+def test_writes_texts_cover_plugins() -> None:
+    writes = build_schema(None)["writes"]
+    assert "plugin" in writes["confirm"] and "plugin" in writes["dry_run"]

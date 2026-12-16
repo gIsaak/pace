@@ -220,7 +220,11 @@ To review gear across many activities, do not call `activity gear` once per acti
 There is no `--yes` flag anywhere in the CLI: a write either runs (given no `--dry-run`) or it doesn't.
 Confirmation before a real Garmin write is the caller's responsibility -- the coaching skill must show the planned write (or its `--dry-run` payload) and get an explicit yes from the user before calling without `--dry-run`.
 The one exception is `requests apply`: the athlete pressed each request on the private dashboard page, which showed the planned write before the press, so the press is the yes.
-The confirmation rule covers Garmin writes only: `diary` commands write a local file (`"local_write": true` in `pace schema`, never `"write"`) and are outside this rule; the coaching skill decides when to ask about them.
+The confirmation rule covers Garmin writes and plugin writes (plugin entries with `"write"` or `"local_write"` true): `diary` commands write a local file (`"local_write": true` in `pace schema`, never `"write"`) and are outside this rule; the coaching skill decides when to ask about them.
+
+Plugins: a plugin's command entries in `pace schema` carry `"plugin": "<name>"`, are never exportable, and a `human_only` entry is never run by an agent.
+The top-level `plugins` block gives each discovered plugin's `status` (`loaded`, `failed` or `refused`), `error` and `module`; loaded ones add `extra` and `has_notes`.
+`pace schema <name>` for a plugin adds its coach `notes` text (or null).
 
 A successful write drops the cache keys it affects (`data.writes.invalidation` in `pace schema`), so a following read is never served stale data.
 Write commands never write through the cache: every write always calls Garmin directly.
@@ -287,7 +291,7 @@ The journal in `~/.pace` is never moved.
 
 ### `auth status` fields
 
-`pace auth status` adds `folder` (the athlete folder, or `null`), `skills_current` (whether the folder's copied skills match the installed pace; `null` outside a folder) and `pace_home` (the data directory in use).
+`pace auth status` adds `folder` (the athlete folder, or `null`), `skills_current` (whether the folder's copied skills match the installed pace; `null` outside a folder), `pace_home` (the data directory in use) and `plugins` (the sorted names of loaded plugins, `[]` when none; a plugin that failed or was refused shows its reason in the `plugins` block of `pace schema`).
 Inside a folder, the `auth_required` hint names `cd <folder> && pace auth login`.
 
 ## Diary

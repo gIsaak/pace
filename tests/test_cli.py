@@ -5,7 +5,9 @@ import click.exceptions
 import pytest
 from typer.testing import CliRunner
 
+from pace import envelope
 from pace.cli import app, main
+from tests.plugin_fakes import FakeEP, attached, demo_plugin
 
 runner = CliRunner()
 
@@ -72,6 +74,42 @@ def test_abort_is_envelope_130(monkeypatch, capsys) -> None:
     assert exc.value.code == 130
     doc = json.loads(capsys.readouterr().out)
     assert doc["ok"] is False and doc["error"]["code"] == "internal"
+
+
+def test_stray_exception_is_internal_envelope(monkeypatch, capsys) -> None:
+    """An exception no command turned into an envelope (a plugin's, say) still ends in exactly one."""
+    monkeypatch.setattr("sys.argv", ["pace", "cache", "path"])
+    monkeypatch.setattr("pace.commands.cache.run", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1
+    doc = json.loads(out)
+    assert doc["ok"] is False and doc["command"] == "cache path"
+    assert doc["error"]["code"] == "internal" and doc["error"]["message"] == "RuntimeError: boom"
+
+
+def test_stray_exception_traceback_only_with_verbose(monkeypatch, capsys) -> None:
+    monkeypatch.setattr("pace.commands.cache.run", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(envelope, "VERBOSE", False)
+    for argv, shown in ((["pace", "cache", "path"], False), (["pace", "-v", "cache", "path"], True)):
+        monkeypatch.setattr("sys.argv", argv)
+        with pytest.raises(SystemExit):
+            main()
+        captured = capsys.readouterr()
+        assert json.loads(captured.out)["error"]["code"] == "internal"
+        assert ("Traceback" in captured.err) is shown
+        if not shown:
+            assert captured.err == ""
+        envelope.set_verbose(False)
+
+
+def test_auth_status_lists_plugins() -> None:
+    assert json.loads(runner.invoke(app, ["auth", "status"]).stdout)["data"]["plugins"] == []
+    with attached(FakeEP("demo", demo_plugin)):
+        doc = json.loads(runner.invoke(app, ["auth", "status"]).stdout)
+    assert doc["data"]["plugins"] == ["demo"]
 
 
 def test_auth_status_not_logged_in() -> None:
