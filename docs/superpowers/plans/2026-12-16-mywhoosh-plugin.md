@@ -58,14 +58,14 @@
   - `test_remove_refuses_plugin_session`: `bad_args`, nothing removed; mixed Garmin + plugin sessions: the hint names both commands.
   - `test_unpush_hint_offers_forget_when_plugin_not_loaded`: with `plugins.LOADED` empty, the hint contains `pace plan unpush <id> --forget`; with `mywhoosh` in `LOADED` (monkeypatch the dict) it does not.
   - `test_new_plan_refuses_future_plugin_session`: also when `date` is past but `pushed_as.date` is today.
-  - `test_new_plan_refuses_active_past_plugin_session`: a session dated last week with `remote.active` true -> `bad_args`, hint `pace mywhoosh sync`; with `active` false -> allowed.
+  - `test_new_plan_refuses_active_past_plugin_session`: a session dated last week with `remote.active` true -> `bad_args`, hint `pace mywhoosh sync` (plus `--forget` when `mywhoosh` is not in `plugins.LOADED`); with `active` false -> allowed.
   - `test_remote_not_settable` (regression: passes already, through `SESSION_FIELDS`).
   - `tests/test_matching.py`: `test_match_rows_carry_pushed_to`.
   - `test_plan_show_sessions_carry_pushed_to` (CLI runner as in existing plan command tests).
 
 - [ ] **Step 2: Run** `.venv/bin/python -m pytest tests/test_plan.py tests/test_matching.py -q`; expected: the new tests FAIL.
 
-- [ ] **Step 3: Implement.** `pushed_to`, `unpush_hint`; replace every `s["garmin"] is not None` in `_validate`, `remove_sessions`, `new_plan` with `pushed_to(s) is not None` and their hints with `unpush_hint`; `new_plan` also blocks any session with `(s.get("remote") or {}).get("active")`, hint `pace <plugin> sync`; `is_stale` returns False when `pushed_to(s) is None`; `garmin_horizon` keeps its name and body (docstring: any destination). `plan show` maps sessions to `{**s, "pushed_to": plan.pushed_to(s)}`; `matching.match` adds `"pushed_to"` to each session row (`matching` already imports from `pace.plan`). `plan remove` help: "refused for any pushed session (unpush first)".
+- [ ] **Step 3: Implement.** `pushed_to`, `unpush_hint`; replace every `s["garmin"] is not None` in `_validate`, `remove_sessions`, `new_plan` with `pushed_to(s) is not None` and their hints with `unpush_hint`; `new_plan` also blocks any session with `(s.get("remote") or {}).get("active")`, hint `pace <plugin> sync` plus the same not-loaded `--forget` suffix `unpush_hint` adds; `is_stale` returns False when `pushed_to(s) is None`; `garmin_horizon` keeps its name and body (docstring: any destination). `plan show` maps sessions to `{**s, "pushed_to": plan.pushed_to(s)}`; `matching.match` adds `"pushed_to"` to each session row (`matching` already imports from `pace.plan`). `plan remove` help: "refused for any pushed session (unpush first)".
 
 - [ ] **Step 4: Run** the full suite; expected all pass (existing Garmin tests unchanged).
 
@@ -83,7 +83,7 @@
   - `check_pushable(data: dict, sid: int, plugin: str, *, sports: tuple[str, ...], today: date, dry_run: bool) -> tuple[dict, str | None]`: returns `(session, moves_from)`. Raises `PaceError`: `not_found`; `bad_args` for skipped/done, sport not in `sports`, no workout, date before today; for a session on another destination (Garmin or another plugin) `bad_args` with `unpush_hint`, unless `dry_run`, which returns `moves_from` = that destination. A session already on `plugin` returns `moves_from=None`.
   - `mark_pushed(sid: int, plugin: str, ids: dict, *, active: bool, snapshot: dict | None = None, status: str | None = None) -> dict`: one `plan.transaction()`; refuses (`bad_args`) a session on Garmin or another plugin; sets `remote={"plugin", "active", "ids"}`; `pushed_as=snapshot` when given; `status` when given (`"pushed"` or `"planned"`), unchanged when None; recomputes `stale`; returns a deep copy; `not_found` if the session vanished.
   - `clear_pushed(sid: int, plugin: str) -> dict`: refuses a session not on `plugin`; sets `remote=None, pushed_as=None, status="planned"`.
-  - `planpush.forget_sessions(ids: list[int], *, dry_run: bool, today: date, loaded: set[str]) -> dict`: same batch shape as `push_sessions`; per session, only when `pushed_to(s)` is a plugin not in `loaded`: clears the record; result `{"id", "ok": true, "action": "forgotten", "plugin", "remote", "warning": "the workout and calendar entry on <plugin> were left in place"}`; otherwise `ok: false`, `bad_args` (not on a plugin; or loaded: hint `pace <plugin> unpush <id>`).
+  - `planpush.forget_sessions(ids: list[int], *, dry_run: bool, today: date, loaded: set[str]) -> dict`: same batch shape as `push_sessions`; per session, only when `pushed_to(s)` is a plugin not in `loaded`: clears the record; result `{"id", "ok": true, "action": "forgotten", "steps": [], "error": None, "plugin", "remote", "warning": "the workout and calendar entry on <plugin> were left in place"}` (every result has `steps` and `error`, so `planpush._finish` applies); otherwise `ok: false`, `bad_args` (not on a plugin; or loaded: hint `pace <plugin> unpush <id>`).
 
 Batch rule (existing `planpush._finish`, kept): when every session fails and no step ran, the batch raises the first error. One-session refusal tests therefore use `pytest.raises(PaceError)` (check `code` and `hint`), or a two-session batch where the other session succeeds.
 
@@ -120,7 +120,7 @@ Batch rule (existing `planpush._finish`, kept): when every session fails and no 
   - `pace_mywhoosh.NAME = "mywhoosh"`; `pace_mywhoosh.data_dir() -> Path`: `pace.plugins.data_dir(NAME)` plus a `.gitignore` of `*` in it (written once); `pace_mywhoosh.login_hint() -> str` (Global Constraints wording).
   - `http.send(method: str, url: str, **kw) -> requests.Response`: the only network access (`requests.request(..., timeout=30)`).
   - `http.call(method: str, url: str, *, token: str | None, json: Any = None, params: dict | None = None, what: str, login: bool = False) -> Any`: Global Constraints mapping; `what` names the call in every message ("MyWhoosh activity list failed: ..."); `login=True` maps 401 to `rejected`; returns the parsed JSON, `None` for an empty body.
-  - `http.fetch(url: str, *, what: str) -> bytes`: no auth header; any exception or non-2xx raises with a fixed message `f"{what} failed: {type(exc).__name__}"` / `f"{what} failed: HTTP {status}"` (403 -> code `not_found` so callers can re-request a link; others `network`); never logs or echoes the URL.
+  - `http.fetch(url: str, *, what: str) -> bytes`: no auth header; any exception or non-2xx raises with a fixed message `f"{what} failed: {type(exc).__name__}"` / `f"{what} failed: HTTP {status}"` (403 and 404 -> code `not_found`, so callers can re-request a link or retry a fresh zip; others `network`); never logs or echoes the URL.
   - `http._sleep = time.sleep` (patched in tests).
   - `auth.Session` (frozen dataclass): `token: str`, `expires_at: int`, `whoosh_id: str`.
   - `auth.device_id() -> str` (secrets `device-id`, uuid4 created once, 0600).
@@ -146,7 +146,7 @@ Batch rule (existing `planpush._finish`, kept): when every session fails and no 
     - `test_logout_keeps_device_id`; `test_data_dir_is_git_ignored`.
   - `test_mywhoosh_http.py`:
     - `test_send_non_json_and_missing_data`: 200 HTML -> `internal`; 500 -> `network`; 429 -> `rate_limited`; 400 with JSON `message` -> `rejected` containing it; `requests.ConnectionError` -> `network`; 401 -> `auth_required` with `login_hint()`; no message contains the token.
-    - `test_fetch_error_hides_url`: a `requests.ConnectionError` whose text contains the URL and a 500: the raised message contains neither the URL nor `X-Amz-Signature`; 403 -> `not_found`.
+    - `test_fetch_error_hides_url`: a `requests.ConnectionError` whose text contains the URL and a 500: the raised message contains neither the URL nor `X-Amz-Signature`; 403 and 404 -> `not_found`.
   - `test_mywhoosh_cli.py`:
     - `test_schema_lists_mywhoosh_commands`: attach `plugin` onto the real app (context manager as `tests/plugin_fakes.attached`; import it the way `tests/test_plugins.py` does, or copy the few lines); `pace schema mywhoosh` lists every command in `plugin.commands` with `plugin: "mywhoosh"`, `exportable: false`, the declared `write` / `local_write` / `human_only`, and the notes text. (Written over `plugin.commands`, so it covers the commands later tasks add.)
     - `test_login_prompts_on_stderr`: monkeypatch `getpass.getpass` and the email prompt; run `mywhoosh login`: stdout is exactly one JSON envelope; prompts went to stderr; with `MYWHOOSH_EMAIL`/`MYWHOOSH_PASSWORD` set, no prompt.
@@ -211,12 +211,12 @@ Batch rule (existing `planpush._finish`, kept): when every session fails and no 
   - `player_data(sess) -> dict`; `ftp(sess) -> float | None` (`PlayerDataStruct.PlayerPersonalStruct.FtpPlayer`).
   - `list_workouts(sess) -> list[dict]` (zip through `http.fetch`; 403/404 retried up to 6 times with `_sleep(2)`; 400 "No workouts found" -> `[]`).
   - `upload_workout(sess, w: dict) -> None` (`status: false` with "credit" -> `rejected`, slot hint).
-  - `delete_workout(sess, wid: int) -> None`.
+  - `delete_workout(sess, wid: int) -> None`: any `not_found`/`rejected` answer is swallowed (the caller's absence poll decides).
   - `credits(sess) -> int`.
   - `create_task(sess, body: dict) -> str` (`data.TaskId`).
   - `delete_task(sess, task_id: str) -> bool` (False on 404 `TASK_NOT_FOUND_TASK_DELETION`).
   - `list_tasks(sess, start: int, end: int) -> list[dict]`.
-  - `wait_workouts(sess, pred: Callable[[list[dict]], bool], *, timeout_s: float = 45, every_s: float = 2) -> bool`.
+  - `wait_workouts(sess, pred: Callable[[list[dict]], bool], *, attempts: int = 23, every_s: float = 2) -> bool`: bounded by attempts, not wall time (tests no-op `_sleep`).
 - Produces (`push`):
   - `CAL_HOUR = 18`.
   - `async push_sessions(ids: list[int], *, dry_run: bool, force: bool, today: date) -> dict` and `async unpush_sessions(ids: list[int], *, dry_run: bool, today: date) -> dict`: `{"results", "done", "failed"}` + `"dry_run": true`; each result `{"id", "ok", "action", "steps", "error", "remote", "moves_from", "session"}`; a dry-run push adds `"preview": {"workout", "task", "ftp", "free_slots"}`; same batch rule as `planpush._finish`.
@@ -227,11 +227,13 @@ Batch rule (existing `planpush._finish`, kept): when every session fails and no 
   - `test_dry_run_previews_move_from_garmin`: `moves_from == "garmin"`, preview present; a real one-session run raises `bad_args`, hint `pace plan unpush <id>`.
   - `test_push_refused_when_no_slot`: credits 0, one-session new push raises `bad_args`, message names the slot count; no upload call.
   - `test_repush_needs_no_slot`: stale session on MyWhoosh, credits 0: task deleted, then the plan shows `status: "planned"`, `task_id: null`; workout uploaded with the same `Id`; new task created; no workout delete.
-  - `test_ftp_change_repushes_without_force`: session pushed at `ftp` 250, MyWhoosh FTP now 260, not stale, no `--force`: re-pushed; new fractions = planned watts / 260.
+  - `test_ftp_change_repushes_without_force`: `active` session pushed at `ftp` 250, MyWhoosh FTP now 260, not stale, no `--force`: re-pushed; new fractions = planned watts / 260.
+  - `test_cleaned_session_not_repushed_for_ftp`: same but `active: false`, `workout_id: null` (ridden today): skipped.
+  - `test_failed_repush_is_retried_without_force`: a re-push that saved the new `pushed_as`/`ftp` and then failed (status `planned`) is pushed again on the next call without `--force`.
   - `test_unchanged_pushed_session_skipped_unless_force`.
-  - `test_cleaned_session_repush_needs_slot`: `workout_id: null` session counts as a new push (slot required).
+  - `test_cleaned_session_repush_needs_slot`: a stale `workout_id: null` session counts as a new push (slot required).
   - `test_lost_upload_answer_retry_overwrites`: the upload route raises `requests.Timeout` after recording the body: result `network`, plan keeps `workout_id`; a second push uploads with the same `Id`.
-  - `test_upload_waits_for_new_content`: on a re-push, the list first returns the old `Name`/`Time`, then the new: the push polls until the new content shows.
+  - `test_upload_waits_for_new_content`: FTP-only re-push (same `Name` and `Time`, new `Power` values): the list first returns the old steps, then the new; the push polls until the listed `WorkoutStepsArray` power values equal the uploaded ones before creating the task.
   - `test_calendar_start_is_local_18h`: with `TZ` set through monkeypatch and `time.tzset()` (call `time.tzset()` again in teardown), `TaskStartedTimeEpoc` == local 18:00 of the session date, end = start + `Time`, `TaskTypeId == str(Id)`, `SportMode == "E_Cycling"`.
   - `test_failure_after_upload_keeps_workout_id`: task create fails: `workout_id` set, status `planned`; a second push overwrites (same `Id`) and schedules.
   - `test_push_401_mid_batch_keeps_landed_state`: two sessions, 401 on the second upload: first `pushed`, second `ok: false`, `auth_required`.
@@ -240,7 +242,7 @@ Batch rule (existing `planpush._finish`, kept): when every session fails and no 
   - `test_unpush_refuses_past_session` (one-session batch raises; uses `garmin_horizon`).
   - `test_push_holds_push_lock` (patch `planpush.push_lock` with a recording context manager; real runs only).
 - [ ] **Step 2: Run**; expected FAIL.
-- [ ] **Step 3: Implement** `client.py` and `push.py` following the spec's "Push and unpush" steps 1-7 exactly (save the `Id` before upload; after a task delete save `task_id: null`, `status: "planned"`; poll for new content after upload and for absence after delete). New `Id`: `int(time.time())`, bumped until not in `list_workouts` ids nor issued in this run. Text per the spec. CLI `mywhoosh push ID... [--force] [--dry-run]`, `mywhoosh unpush ID... [--dry-run]`, both `write: true`, their `help` naming the reads a dry run makes (player data, credits, workout list).
+- [ ] **Step 3: Implement** `client.py` and `push.py` following the spec's "Push and unpush" steps 1-7 exactly (skip only when `status == "pushed"` and no re-push reason holds, as `planpush` does) (save the `Id` before upload; after a task delete save `task_id: null`, `status: "planned"`; poll for new content after upload and for absence after delete). New `Id`: `int(time.time())`, bumped until not in `list_workouts` ids nor issued in this run. Text per the spec. CLI `mywhoosh push ID... [--force] [--dry-run]`, `mywhoosh unpush ID... [--dry-run]`, both `write: true`, their `help` naming the reads a dry run makes (player data, credits, workout list).
 - [ ] **Step 4: Run** plugin tests and the full suite; expected PASS.
 - [ ] **Step 5: Commit** `feat(mywhoosh): push and unpush plan sessions`.
 
@@ -267,6 +269,7 @@ Batch rule (existing `planpush._finish`, kept): when every session fails and no 
   - `test_run_uploads_oldest_first_and_records` (start order; `name` = MyWhoosh `title`; Garmin ids recorded).
   - `test_failed_ride_is_retried_after_newer_ride_synced` (A `network` fails, B uploads; next sync lists A again).
   - `test_unsyncable_ride_does_not_pin_window` (A `bad_args`: recorded `unsyncable`; next sync's window starts after B and A is not retried).
+  - `test_ride_failing_three_syncs_becomes_unsyncable` (A `internal` three times: `failed`, `failed`, then `unsyncable`; the attempt count is kept in `synced.json`).
   - `test_sync_non_fit_body_fails_that_ride` (`internal`; others continue); `test_gzip_body_is_unpacked`.
   - `test_expired_link_retried_once` (fetch 403 -> one more `download_link`).
   - `test_sync_401_mid_batch_records_done_rides`.
@@ -295,7 +298,7 @@ Batch rule (existing `planpush._finish`, kept): when every session fails and no 
   - `async profile.latest_weight_kg(today: date) -> tuple[float, str] | None`: newest weigh-in in the last 90 days via `pace.api.safe_call("get_weigh_ins", start, end)` (grams -> kg, 1 decimal; compare `pace.charts.sources.weigh_ins` for the payload shape); a Garmin error raises `PaceError.from_api`.
   - `async profile.show(today: date) -> dict`: `{"mywhoosh": {"ftp", "weight_kg"}, "pace": {"ftp", "weight_kg", "weight_date"}, "in_sync": {"ftp": bool | None, "weight": bool | None}, "repush": [session ids]}`.
   - `async profile.set_profile(*, ftp: float | None, weight_kg: float | None, dry_run: bool, today: date) -> dict`: `{"changed": {path: [before, after]}, "repush": [ids]}` + `"dry_run"`; neither option -> sets whichever is out of sync from pace (`bad_args` if none, or pace has no value); after the PUT re-reads and diffs every leaf path; any other change, or a requested one not landed, raises `internal` naming the paths.
-  - `repush` = future (date >= today) MyWhoosh sessions with a non-null `workout_id` whose `remote.ids.ftp` differs from the target FTP: pace's FTP when `in_sync.ftp` is false, else MyWhoosh's FTP (in `set_profile`: the FTP just written).
+  - `repush` = future (date >= today), `active` MyWhoosh sessions with a non-null `workout_id` whose `remote.ids.ftp` differs from the target FTP: pace's FTP when `in_sync.ftp` is false, else MyWhoosh's FTP (in `set_profile`: the FTP just written).
   - CLI: `mywhoosh profile show` (read), `mywhoosh profile set [--ftp W] [--weight KG] [--dry-run]` (write).
 
 - [ ] **Step 1: Write failing tests:**
