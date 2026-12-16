@@ -189,7 +189,7 @@ Push, per session, under the push lock:
 2. Read MyWhoosh's FTP (player data). Convert the workout (below). A conversion refusal is a `bad_args` for that session.
 3. Check slots (`my-credits`): if none is free and this is not a re-push, refuse with how many slots are in use and the hint to unpush or free sessions.
 4. On a re-push: delete the old calendar task first; the workout is then updated in place (same `Id`, verified free of credit cost), not deleted and recreated.
-5. Create the custom workout (on a re-push: overwrite it) with a new unique `Id` (unix seconds, bumped until unused); poll the workout list every 2 s, up to 45 s, until it is visible; `mark_pushed(..., scheduled=False)`.
+5. Create the custom workout with a new unique `Id` (unix seconds, bumped until unused); on a re-push, overwrite the existing one under its own `Id`; poll the workout list every 2 s, up to 45 s, until it is visible; `mark_pushed(..., scheduled=False)`.
 6. Create the calendar task on the session's date; its `TaskId` comes back in the response; `mark_pushed(..., scheduled=True)`.
 
 Unpush, per session: past sessions are refused (as `plan unpush`); delete the calendar task, then the workout (a missing one counts as gone); `clear_pushed`.
