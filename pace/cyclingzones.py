@@ -180,6 +180,12 @@ def power_floors(cp_w: float | None) -> dict[str, int] | None:
     return {**{k: R(f * ftp) for k, f in zip(POWER_FLOOR_KEYS, COGGAN, strict=True)}, "functionalThresholdPower": ftp}
 
 
+def current_ftp_w(data: dict[str, Any] | None = None) -> int | None:
+    """The cycling FTP pace holds: CP of the current LT2 record, rounded half up; None without one."""
+    power = zones._power(zones.current(data if data is not None else load())["lt2"], "lt2")
+    return None if power is None else R(power)
+
+
 def power_floor_errors(floors: dict[str, int] | None) -> list[str]:
     if not floors:
         return []

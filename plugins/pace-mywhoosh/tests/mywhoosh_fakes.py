@@ -89,9 +89,12 @@ def bytes_resp(body: bytes) -> requests.Response:
 class FakeWhoosh:
     """A tiny MyWhoosh: workouts, credits, calendar tasks and the player FTP, served through the fake HTTP."""
 
-    def __init__(self, http, *, ftp: float = 250.0, credits: int = 10) -> None:
+    def __init__(self, http, *, ftp: float = 250.0, credits: int = 10, weight: float = 70.0) -> None:
         self.http = http
-        self.ftp, self.credits = ftp, credits
+        self.ftp, self.credits, self.weight = ftp, credits, weight
+        self.stored: dict | None = None   # the record after a profile write
+        self.puts: list[dict] = []        # the JSON bodies of profile writes
+        self.on_put = None                # callable(record) run on the stored record (simulates a stray change)
         self.workouts: dict[int, dict] = {}
         self.tasks: dict[str, dict] = {}
         self.uploads: list[dict] = []
@@ -104,6 +107,7 @@ class FakeWhoosh:
         self._zips: dict[str, bytes] = {}
         self._next_task = 1
         http.route("POST", PLAYER_URL, self._player)
+        http.route("PUT", PLAYER_URL, self._put_player)
         http.route("GET", CREDITS_URL, lambda *a, **k: resp(200, json={"data": {"CurrentCredits": self.credits}}))
         http.route("POST", UPLOAD_URL, self._upload)
         http.route("GET", LIST_URL, self._list)
@@ -116,8 +120,23 @@ class FakeWhoosh:
         body = kw["json"]
         assert body["Action"] == 1052 and body["WhooshId"] == "u1" and body["Authorization"] == ""
         assert body["DeviceId"] == auth.device_id() and body["CorrelationId"]
-        return resp(200, json={"PlayerDataStruct": {"PlayerPersonalStruct": {"FtpPlayer": self.ftp}},
-                               "PlayerGameData": {}})
+        if self.stored is not None:
+            return resp(200, json=copy.deepcopy(self.stored))
+        return resp(200, json={"PlayerDataStruct": {"PlayerPersonalStruct": {"FtpPlayer": self.ftp, "Age": 40},
+                                                    "PlayerProfileStruct": {"Weight": self.weight, "Name": "n"}},
+                               "PlayerGameData": {"Coins": [5, 6]}})
+
+    def _put_player(self, method, url, **kw):
+        body = kw["json"]
+        assert body["Action"] == 1051 and body["WhooshId"] == "u1" and body["Authorization"] == ""
+        assert body["DeviceId"] == auth.device_id() and body["CorrelationId"]
+        self.puts.append(body)
+        record = json.loads(body["PlayerData"])
+        if self.on_put:
+            self.on_put(record)
+        self.stored = record
+        self.ftp = record["PlayerDataStruct"]["PlayerPersonalStruct"]["FtpPlayer"]
+        return resp(200, text="")
 
     def _snapshot(self) -> None:
         state = [copy.deepcopy(w) for w in self.workouts.values()]

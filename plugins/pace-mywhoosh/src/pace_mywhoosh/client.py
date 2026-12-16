@@ -63,6 +63,13 @@ def player_data(sess: Session) -> dict[str, Any]:
     return answer
 
 
+def put_player_data(sess: Session, record: dict[str, Any]) -> None:
+    """Write the whole player record back (one JSON string); MyWhoosh answers 200 with an empty body."""
+    body = {"WhooshId": sess.whoosh_id, "Action": 1051, "CorrelationId": str(uuid.uuid4()),
+            "DeviceId": auth.device_id(), "Authorization": "", "PlayerData": json.dumps(record)}
+    http.call("PUT", PLAYER_URL, token=sess.token, json=body, what="MyWhoosh player data write")
+
+
 def ftp(sess: Session) -> float | None:
     personal = player_data(sess)["PlayerDataStruct"].get("PlayerPersonalStruct")
     value = personal.get("FtpPlayer") if isinstance(personal, dict) else None

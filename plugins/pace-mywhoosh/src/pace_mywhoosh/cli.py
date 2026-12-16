@@ -12,7 +12,7 @@ from pace.dates import parse_date
 from pace.envelope import PaceError, Result, run
 from pace.plugins import Plugin
 from pace.writes import DRY_RUN_OPT, run_call
-from pace_mywhoosh import auth, push, sync
+from pace_mywhoosh import auth, profile, push, sync
 
 app = typer.Typer(help="MyWhoosh: login, token status, push plan sessions, sync rides (unofficial API).",
                   rich_markup_mode=None)
@@ -100,6 +100,34 @@ def sync_cmd(since: str | None = typer.Option(None, "--since", metavar="DATE",
     run("mywhoosh sync", {"since": since, "dry_run": dry_run}, work)
 
 
+profile_app = typer.Typer(help="MyWhoosh profile: FTP and weight against pace's.", rich_markup_mode=None)
+app.add_typer(profile_app, name="profile")
+
+PROFILE_SHOW_HELP = ("Show the MyWhoosh FTP and weight next to pace's (cycling FTP, latest Garmin weigh-in) with "
+                     "in_sync, and the future MyWhoosh sessions to re-push (repush). Reads only.")
+PROFILE_SET_HELP = ("Set the MyWhoosh FTP and/or weight (no option: whichever is out of sync, from pace); changes "
+                    "only those two fields and checks the write. Returns the sessions to re-push. --dry-run reads "
+                    "and writes nothing.")
+
+
+@profile_app.command("show", help=PROFILE_SHOW_HELP)
+def profile_show() -> None:
+    async def work() -> Result:
+        return Result(await profile.show(date.today()))
+
+    run("mywhoosh profile show", {}, work)
+
+
+@profile_app.command("set", help=PROFILE_SET_HELP)
+def profile_set(ftp: float | None = typer.Option(None, "--ftp", metavar="W", help="FTP in watts (50..600)."),
+                weight: float | None = typer.Option(None, "--weight", metavar="KG", help="Weight in kg (30..250)."),
+                dry_run: bool = DRY_RUN_OPT) -> None:
+    async def work() -> Result:
+        return Result(await profile.set_profile(ftp=ftp, weight_kg=weight, dry_run=dry_run, today=date.today()))
+
+    run("mywhoosh profile set", {"ftp": ftp, "weight": weight, "dry_run": dry_run}, work)
+
+
 plugin = Plugin(
     app=app,
     commands=[
@@ -112,6 +140,8 @@ plugin = Plugin(
         {"name": "mywhoosh push", "help": PUSH_HELP, "write": True},
         {"name": "mywhoosh unpush", "help": UNPUSH_HELP, "write": True},
         {"name": "mywhoosh sync", "help": SYNC_HELP, "write": True},
+        {"name": "mywhoosh profile show", "help": PROFILE_SHOW_HELP, "write": False},
+        {"name": "mywhoosh profile set", "help": PROFILE_SET_HELP, "write": True},
     ],
     notes=resources.files("pace_mywhoosh") / "notes.md",
 )
