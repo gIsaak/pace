@@ -35,7 +35,7 @@ MyWhoosh is a plugin, not core: it rests on an unofficial API that can change wi
 1. `pace mywhoosh push` puts a plan session's cycling workout on MyWhoosh (custom workout plus calendar entry) at exactly the planned watts; `unpush` takes it off; the plan records both.
 2. `pace plan show` and `plan status` say where each pushed session is (`pushed_to`), flag stale ones, and core refuses anything that would leave a MyWhoosh workout orphaned or put a session on both destinations.
 3. `pace mywhoosh sync` uploads every new MyWhoosh ride to Garmin Connect, skips rides Garmin already has, and frees the workout slots of ridden sessions.
-4. `pace mywhoosh profile` shows MyWhoosh's FTP and weight next to pace's; `profile set` updates them safely.
+4. `pace mywhoosh profile show` shows MyWhoosh's FTP and weight next to pace's; `profile set` updates them safely.
 5. `pace mywhoosh login` / `status` / `logout` handle the token and device trust, with clear hints when the athlete must act.
 6. The coach runs one combined dry run at each check-in (new rides, profile drift, slot cleanup, re-pushes) and asks one yes.
 7. Every MyWhoosh write goes through `--dry-run` and an explicit yes; every command prints one JSON envelope.
@@ -228,7 +228,7 @@ Start: the session date at 18:00 in the computer's local time zone, end = start 
 
 ### Profile
 
-- `pace mywhoosh profile` (read): MyWhoosh FTP and weight, pace's cycling FTP (CP of the current LT2 record, as `zones push --sport cycling` sends to Garmin) and the latest Garmin weigh-in, each with `in_sync`. Also lists future sessions on MyWhoosh whose stored `ftp` differs from MyWhoosh's current FTP (`repush`).
+- `pace mywhoosh profile show` (read; a subcommand because the plugin contract refuses group callbacks that run on their own): MyWhoosh FTP and weight, pace's cycling FTP (CP of the current LT2 record, as `zones push --sport cycling` sends to Garmin) and the latest Garmin weigh-in, each with `in_sync`. Also lists future sessions on MyWhoosh whose stored `ftp` differs from MyWhoosh's current FTP (`repush`).
 - `pace mywhoosh profile set [--ftp W] [--weight KG] [--dry-run]` (write): with no option it sets whichever of the two is out of sync, from pace. It reads the whole player record (`Action: 1052`), changes only `PlayerDataStruct.PlayerPersonalStruct.FtpPlayer` and `PlayerDataStruct.PlayerProfileStruct.Weight`, writes it back whole as one JSON string (`PUT`, `Action: 1051`), reads it again and checks that exactly those fields changed to the requested values; anything else is reported as an error with the differing paths.
 - Out of sync: FTP differs by 1 W or more (call); weight by 0.1 kg or more (the athlete's call).
 - FTP guard: 50 to 600 W, as the MIT client.
@@ -242,7 +242,7 @@ The plugin ships coach notes (`Plugin(notes=...)`), read through `pace schema my
 - When planning a ride, ask indoor or outdoor; push outdoor with `pace plan push`, indoor with `pace mywhoosh push`. `pushed_to` shows where a session is.
 - A stale session is re-pushed to where it already is.
 - Moving a ride (rain, or the sun comes out): run the unpush and push dry runs, show them as one move (`moves_from`), ask one yes, then unpush and push. If the push fails, say the session is now on neither and offer to retry.
-- **Check-in**, when the plugin is loaded: `pace mywhoosh status` (warn when `renew_soon`), `pace mywhoosh sync --dry-run`, `pace mywhoosh profile`; show new rides, cleanup, profile drift and re-pushes together; one yes; then run `profile set` first (so re-pushes use the new FTP), then `sync`, then the re-pushes.
+- **Check-in**, when the plugin is loaded: `pace mywhoosh status` (warn when `renew_soon`), `pace mywhoosh sync --dry-run`, `pace mywhoosh profile show`; show new rides, cleanup, profile drift and re-pushes together; one yes; then run `profile set` first (so re-pushes use the new FTP), then `sync`, then the re-pushes.
 - `auth_required` from MyWhoosh drops only MyWhoosh for the session and passes the hint to the athlete (the generic plugin rule).
 - After a push or unpush, record it in the diary as for Garmin pushes.
 
