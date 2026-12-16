@@ -1,0 +1,19 @@
+[project]
+name = "pace-mywhoosh"
+version = "0.1.0"
+description = "Pace plugin: push plan sessions to MyWhoosh, sync MyWhoosh rides to Garmin Connect."
+requires-python = ">=3.14"
+dependencies = ["pace-cli", "requests>=2"]
+
+[project.entry-points."pace.commands"]
+mywhoosh = "pace_mywhoosh.cli:plugin"
+
+[tool.uv.sources]
+pace-cli = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pace_mywhoosh"]
