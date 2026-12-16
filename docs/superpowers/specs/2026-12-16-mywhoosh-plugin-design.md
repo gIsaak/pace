@@ -27,6 +27,8 @@ The plugin builds on the plugin plumbing (`docs/superpowers/specs/2026-12-15-plu
   Rides already on Garmin are left alone: `upload_file`'s duplicate check reports them as `noop`; nothing on Garmin is replaced or deleted.
 - **Sync asks each time, one yes per check-in.** At the start of a check-in the coach runs the sync dry-run, lists the new rides, and uploads them all on one yes.
   No standing permission: sync follows the same "yes before every write" rule as everything else.
+- **The check-in keeps the MyWhoosh profile in line with pace.** MyWhoosh workouts set power as a fraction of the profile's FTP, so a wrong FTP makes every indoor workout the wrong wattage.
+  The coach compares MyWhoosh's FTP with pace's cycling FTP (CP of the current LT2 record) and MyWhoosh's weight with the latest Garmin weigh-in; when either is off, the update goes into the same check-in dry run and the same yes.
 
 ## Why the plan must record it
 
@@ -111,10 +113,35 @@ The plugin converts the workout to MyWhoosh's format (power as a fraction of FTP
 - A stale session is re-pushed to where it already is.
 - Moving a ride: unpush from where it is, push to the other destination; show both dry-runs and ask one yes.
 
+## Design: activity sync (settled)
+
+`pace mywhoosh sync`: a write with `--dry-run`.
+
+- The dry run lists the new rides (date, title, duration) and, for each, whether it is already on Garmin.
+- Without `--dry-run` it downloads each ride's FIT file, uploads it with `pace.upload.upload_file`, and reports per ride `uploaded`, `noop` (duplicate, with what it duplicates) or `failed` (with the reason). One ride failing does not stop the others.
+- **Which rides:** everything since the last sync. The plugin records which MyWhoosh files (`activityFileId`) it has handled, uploaded or duplicate, in its data directory. With no record yet, the first sync goes back 30 days, because the activity list has no date filter and pages about 10 rides at a time. `--since DATE` overrides the window.
+- **Files:** FIT files are downloaded to a temporary directory, uploaded and discarded; no ride data stays on disk. The handled-rides record is the only state, and it is git-ignored.
+- **Upload as is**, with no FIT repair: MyWhoosh rides already on Garmin show power, heart rate and cadence. The first live sync confirms it for a file downloaded from MyWhoosh's cloud.
+- **Plan link:** an uploaded ride matches its session through `plan status` by date and sport family, like any ride.
+
+## Design: profile (settled)
+
+`pace mywhoosh profile`: a read; MyWhoosh's FTP and weight next to pace's cycling FTP and latest Garmin weigh-in, with an `in_sync` flag for each.
+`pace mywhoosh profile set [--ftp W] [--weight KG]`: a write with `--dry-run`; with no option it sets both from pace.
+The write reads the whole player record, changes only FTP and weight, writes it back as one JSON string, and reads it again to confirm only those fields changed.
+
+Calls made here, open to correction:
+
+- FTP counts as off when it differs by 1 W or more; weight when it differs by 0.5 kg or more. Height and every other profile field are never written.
+- A workout push converts watts to fractions of pace's cycling FTP. Its dry run shows MyWhoosh's FTP and flags a mismatch, which the check-in normally fixes first.
+- When the FTP changes, future sessions already on MyWhoosh would ride at different watts than planned. The profile dry run lists them and the coach offers to re-push them, inside the same check-in yes.
+
+### Coach check-in
+
+At the start of a check-in, when the plugin is loaded: run `pace mywhoosh sync --dry-run` and `pace mywhoosh profile`, show the new rides and any profile drift (and the sessions it would re-push) together, ask one yes, then run the writes.
+
 ## Open (still being designed)
 
-- Activity sync: which rides (since the last sync; how far back the first sync goes), where sync state and FIT files are kept (git-ignored).
-- Profile: setting FTP (default: current cycling CP) and weight (default: latest Garmin weigh-in) on MyWhoosh.
 - Login, token storage and expiry; one-session-per-account behaviour.
 - Workout conversion details: FTP used for the % conversion, free-slot limits, ramps, cadence and text cues.
 - A session on a plugin that is no longer installed: how the athlete clears it.
