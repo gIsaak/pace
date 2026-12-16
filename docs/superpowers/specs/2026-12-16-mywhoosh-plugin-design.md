@@ -23,6 +23,10 @@ The plugin builds on the plugin plumbing (`docs/superpowers/specs/2026-12-15-plu
 - **The plan records MyWhoosh pushes (approach C below).** Core keeps a generic record of which plugin a session was pushed to, and its checks treat "on a plugin" like "on Garmin".
   The plugin does the MyWhoosh calls itself, with its own `push` and `unpush` commands.
   The Garmin push path and the session's `garmin` field are unchanged.
+- **The plugin syncs every MyWhoosh ride to Garmin Connect.** No other route (Strava, manual upload) is assumed.
+  Rides already on Garmin are left alone: `upload_file`'s duplicate check reports them as `noop`; nothing on Garmin is replaced or deleted.
+- **Sync asks each time, one yes per check-in.** At the start of a check-in the coach runs the sync dry-run, lists the new rides, and uploads them all on one yes.
+  No standing permission: sync follows the same "yes before every write" rule as everything else.
 
 ## Why the plan must record it
 
@@ -109,7 +113,7 @@ The plugin converts the workout to MyWhoosh's format (power as a fraction of FTP
 
 ## Open (still being designed)
 
-- Activity sync from MyWhoosh to Garmin Connect: command shape, which rides, how far back, where FIT files are kept (git-ignored).
+- Activity sync: which rides (since the last sync; how far back the first sync goes), where sync state and FIT files are kept (git-ignored).
 - Profile: setting FTP (default: current cycling CP) and weight (default: latest Garmin weigh-in) on MyWhoosh.
 - Login, token storage and expiry; one-session-per-account behaviour.
 - Workout conversion details: FTP used for the % conversion, free-slot limits, ramps, cadence and text cues.
