@@ -29,7 +29,7 @@ Before anything else, run these two together (parallel shell calls):
 When `folder` is null and the diary is empty, ask first whether the user meant to work in an athlete folder, in place of the login message below, and stop: if so, they `cd` into it (or create one with `pace init DIR`) and start the session there.
 Only when they answer that they meant no folder does the session go on with the steps below (login message when needed, then Intake).
 
-Then run each loaded plugin's Session start steps from its notes, so rides it copies to Garmin are there for the review below; then, with D from the profile, these three together:
+Then, unless `pace auth status` says no tokens (the login message below comes first), run each loaded plugin's Session start steps from its notes, so rides it copies to Garmin are there for the review below; then, with D from the profile, these three together:
 
     pace diary show --kind feedback --since <D> --limit 200
     pace plan status --from <D> --ahead 7

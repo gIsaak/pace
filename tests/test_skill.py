@@ -457,6 +457,8 @@ def test_plugin_session_start_steps_run_before_plan_status() -> None:
     plugin = lines.index(_line_with(lines, "each loaded plugin's Session start steps"))
     status = next(i for i, ln in enumerate(lines) if "pace plan status --from" in ln)
     assert plugin < status, (plugin, status)
+    # without Garmin tokens the login message comes first: a plugin's sync would only hit Garmin's auth_required
+    assert "unless `pace auth status` says no tokens" in lines[plugin]
 
 
 def test_missed_ride_prefers_plugin_sync_over_upload() -> None:
