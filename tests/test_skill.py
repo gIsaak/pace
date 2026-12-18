@@ -451,6 +451,22 @@ def test_skill_mentions_push_destinations():
     assert "pace mywhoosh" not in text
 
 
+def test_plugin_session_start_steps_run_before_plan_status() -> None:
+    # a ride synced by a plugin must be on Garmin before the activity review reads `plan status`
+    lines = _section(SKILL.read_text(), "## Session start").splitlines()
+    plugin = lines.index(_line_with(lines, "each loaded plugin's Session start steps"))
+    status = next(i for i, ln in enumerate(lines) if "pace plan status --from" in ln)
+    assert plugin < status, (plugin, status)
+    # without Garmin tokens the login message comes first: a plugin's sync would only hit Garmin's auth_required
+    assert "unless `pace auth status` says no tokens" in lines[plugin]
+
+
+def test_missed_ride_prefers_plugin_sync_over_upload() -> None:
+    [rule] = [ln for ln in _section(SKILL.read_text(), "## Full check-in").splitlines()
+              if "rode it indoors" in ln]
+    assert rule.index("use its sync") < rule.index("pace activity upload")
+
+
 def test_stale_rule_repushes_where_it_is() -> None:
     text = SKILL.read_text()
     [rule] = [ln for ln in text.splitlines() if ln.startswith("A changed pushed session becomes `stale`")]

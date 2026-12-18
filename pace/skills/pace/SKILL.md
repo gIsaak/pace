@@ -29,7 +29,7 @@ Before anything else, run these two together (parallel shell calls):
 When `folder` is null and the diary is empty, ask first whether the user meant to work in an athlete folder, in place of the login message below, and stop: if so, they `cd` into it (or create one with `pace init DIR`) and start the session there.
 Only when they answer that they meant no folder does the session go on with the steps below (login message when needed, then Intake).
 
-Then, with D from the profile, these three together:
+Then, unless `pace auth status` says no tokens (the login message below comes first), run each loaded plugin's Session start steps from its notes, so rides it copies to Garmin are there for the review below; then, with D from the profile, these three together:
 
     pace diary show --kind feedback --since <D> --limit 200
     pace plan status --from <D> --ahead 7
@@ -80,7 +80,7 @@ After the activity review, in this order, each at most once per session:
    Otherwise, if the latest weigh-in from `pace log weight list --days 90` is older than `checkin.weight_days` (default 7), or there is none, ask for it (in kg or lb per `units`; a number in lb is converted to kg before the write).
    A number the user gives is the yes for one `pace log weight add`; echo what was written.
 3. Plan drift: `missed`, `modified`, `unconfirmed`, stale (`stale: true`) and unplanned items from `plan status`.
-   When a planned ride is `missed` or `unconfirmed` and the athlete says they rode it on MyWhoosh or recorded it on the phone, ask for the file (MyWhoosh: mywhoosh.com, Profile, Activities; Strava: the activity's menu, Export Original) and offer `pace activity upload`.
+   When a planned ride is `missed` or `unconfirmed` and the athlete says they rode it indoors or recorded it on the phone: if a loaded plugin copies that app's rides to Garmin, use its sync (its notes); otherwise ask for the file (MyWhoosh: mywhoosh.com, Profile, Activities; Strava: the activity's menu, Export Original) and offer `pace activity upload`.
    Ask about each `unconfirmed` session (strength, mobility, other); on the user's word run `pace plan set ID --status done` (or `--status skipped`).
    When drift matters, propose one adjustment (Building and adjusting the plan).
    At a check-in, also run each loaded plugin's check-in steps from its notes.

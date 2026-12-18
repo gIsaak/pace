@@ -90,8 +90,18 @@ def test_notes_cover_checkin_and_moves() -> None:
     for word in ("pace mywhoosh status", "sync --dry-run", "profile show", "profile set", "push", "unpush",
                  "repush", "moves_from", "renew_soon", "--forget"):
         assert word in notes, word
-    assert notes.index("profile set") < notes.index("sync", notes.index("profile set")) < notes.index(
-        "re-push", notes.index("profile set")), "check-in order: profile set, sync, re-push"
+    start, checkin = notes.index("## Session start"), notes.index("## Check-in")
+    assert start < checkin
+    body = notes[checkin:notes.index("## ", checkin + 1)]
+    steps = [body.index(s) for s in ("1. `pace mywhoosh profile set", "2. `pace mywhoosh sync`", "3. Then re-push")]
+    assert steps == sorted(steps), "check-in order: profile set, sync, re-push"
+    assert "pace mywhoosh status" not in body
+    head = notes[start:checkin]
+    order = [head.index(s) for s in ("`pace plan status`", "`pace mywhoosh status`", "`pace mywhoosh sync --dry-run`",
+                                     "`would_upload`", "`cleanup`", "one yes for both")]
+    assert order == sorted(order), order
+    for word in ("`failed`", "`unsyncable`", "`auth_required`", "unattended", "not offered again"):
+        assert word in head, word
     with attached(FakeEP("mywhoosh", lambda: plugin)):
         out = _one(CliRunner().invoke(pace.cli.app, ["schema", "mywhoosh"]).stdout)
     declared = {c["name"]: c for c in out["data"]["commands"]}
