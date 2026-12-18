@@ -28,18 +28,23 @@ A move is an unpush where the session is, then a push to the other one.
 - Show them as one move and ask one yes. Then unpush, then push. A real push refuses a session on the other destination, so the order matters.
 - If the push fails after the unpush, the session is `planned` and on neither destination. Say so and offer to retry.
 
+## Session start
+
+Every session, before the coach's `pace plan status`, so a ride done on MyWhoosh is on Garmin for the activity review:
+1. `pace mywhoosh status`. Warn when `renew_soon` is true (the login ends in under 3 days) and ask the athlete to log in again; when it is not logged in, ask for the login and skip the rest. In both cases relay the `hint` from `status` as it is: it names the folder to run the login from.
+2. `pace mywhoosh sync --dry-run`. Only rides with outcome `would_upload` are missing from Garmin: when there are none, say nothing and go on. Otherwise show those rides, ask one yes, run `pace mywhoosh sync`, then go on.
+On a no, or in an unattended run, go on without the sync: a planned ride that the dry run listed is then not `missed`; say it was ridden on MyWhoosh and is not on Garmin yet.
+
 ## Check-in
 
-When the plugin is loaded, run these at the check-in:
-1. `pace mywhoosh status`. Warn when `renew_soon` is true (the login ends in under 3 days) and ask the athlete to log in again; when it is not logged in, ask for the login and skip the rest. In both cases relay the `hint` from `status` as it is: it names the folder to run the login from.
-2. `pace mywhoosh sync --dry-run`: new rides and the cleanup of used workouts.
-3. `pace mywhoosh profile show`: MyWhoosh FTP and weight against pace's, each with `in_sync`, and `repush`. Show `pace.weight_date` next to the weight, so an old weigh-in can be rejected.
+When the plugin is loaded, run this at the check-in:
+1. `pace mywhoosh profile show`: MyWhoosh FTP and weight against pace's, each with `in_sync`, and `repush`. Show `pace.weight_date` next to the weight, so an old weigh-in can be rejected.
 
-Show the new rides, the cleanup, the profile drift and the `repush` sessions together.
+Show the profile drift and the `repush` sessions together, with what the Session start dry run left unsynced (declined rides, `would_skip` rides, `cleanup`).
 The watts of a `repush` session stay as planned; only MyWhoosh's stored fractions change.
 Ask one yes for all of it, then run in this order:
 1. `pace mywhoosh profile set --ftp W --weight KG` with the values `profile show` displayed (leave out an option that was in sync), never the no-option form: a weigh-in landing in between must not be written unseen. The drift shown by `profile show` is its preview, so there is no second dry run after the yes. It returns the `repush` list again. Run it only with the MyWhoosh app closed (not riding): it writes the whole player record back, and an app write in between would be reverted. An `internal` error saying MyWhoosh changed the values back means the app is open: ask the athlete to close it, then run it again.
-2. `pace mywhoosh sync` (`--since DATE` to look further back than the default window).
+2. `pace mywhoosh sync`, only when the Session start dry run left something unsynced (`--since DATE` to look further back than the default window).
 3. Then re-push the `repush` ids with `pace mywhoosh push ID...`. No `--force` is needed.
 
 Sync reports per ride `uploaded`, `noop` (Garmin has it already), `failed` or `unsyncable`, plus `cleanup` and `warnings`.

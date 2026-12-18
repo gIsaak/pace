@@ -92,6 +92,11 @@ def test_notes_cover_checkin_and_moves() -> None:
         assert word in notes, word
     assert notes.index("profile set") < notes.index("sync", notes.index("profile set")) < notes.index(
         "re-push", notes.index("profile set")), "check-in order: profile set, sync, re-push"
+    start, checkin = notes.index("## Session start"), notes.index("## Check-in")
+    assert start < checkin
+    head = notes[start:checkin]
+    assert "pace mywhoosh status" in head and "sync --dry-run" in head and "pace plan status" in head
+    assert "pace mywhoosh status" not in notes[checkin:notes.index("## ", checkin + 1)]
     with attached(FakeEP("mywhoosh", lambda: plugin)):
         out = _one(CliRunner().invoke(pace.cli.app, ["schema", "mywhoosh"]).stdout)
     declared = {c["name"]: c for c in out["data"]["commands"]}
