@@ -6,9 +6,10 @@ from pathlib import Path
 import typer
 
 from pace import auth as auth_mod
-from pace import config, plugins
+from pace import config, exercises, plugins
 from pace.initfolder import default_data_note, skills_current
 from pace.envelope import Result, run
+from pace.writes import invalidate
 
 app = typer.Typer(no_args_is_help=True, help="Authentication and token management.")
 
@@ -42,6 +43,7 @@ def login() -> None:
     if client is None:
         typer.echo("Login failed.", err=True)
         raise typer.Exit(1)
+    invalidate((exercises.CACHE_KEY,))  # the next use downloads Garmin's current exercise list
     typer.echo("Logged in. Tokens stored at " + str(config.TOKEN_STORE))
 
 

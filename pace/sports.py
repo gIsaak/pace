@@ -1,7 +1,7 @@
 """Sport families: Garmin activity type keys grouped into the sports a plan session can have."""
 
 SESSION_SPORTS = ("running", "cycling", "swimming", "walking", "hiking", "strength", "mobility", "other")
-PUSHABLE = ("running", "cycling", "swimming", "walking", "hiking")
+PUSHABLE = ("running", "cycling", "swimming", "walking", "hiking", "strength")
 UNTRACKED = ("strength", "mobility", "other")  # past unmatched -> "unconfirmed", not "missed"
 
 _FAMILIES = {

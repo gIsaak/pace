@@ -630,3 +630,56 @@ def test_plan_unpush_forget_cli(fake_api, monkeypatch) -> None:
     assert _session(sid)["remote"] is not None
     res = runner.invoke(app, ["schema", "plan"])
     assert "--forget" in res.stdout
+
+def _strength(name):
+    return {"name": "S", "sport": "strength", "steps": [{"type": "interval", "exercise": name, "reps": 10}]}
+
+
+@pytest.fixture
+def catalog(monkeypatch):
+    monkeypatch.setattr("pace.exercises._download", lambda: {"PLANK": {"SIDE_PLANK": {}}})
+
+
+def test_push_strength_session(fake_api, catalog) -> None:
+    (sid,) = _add(_s(sport="strength", workout=_strength("PLANK/SIDE_PLANK")))
+    assert _push([sid])["done"] == 1
+    assert _kinds(fake_api) == ["upload", "schedule"]
+    assert _session(sid)["status"] == "pushed"
+
+
+def test_unknown_exercise_keeps_the_old_workout(fake_api, catalog) -> None:
+    (sid,) = _add(_s(sport="strength", workout=_strength("PLANK/SIDE_PLANK")))
+    _push([sid])
+    garmin = _session(sid)["garmin"]
+    with plan.transaction() as data:
+        plan.set_session(data, sid, {"workout": _strength("PLANK/NOPE")}, today=TODAY)
+    with pytest.raises(PaceError) as exc:
+        _push([sid])
+    assert exc.value.code == "bad_args"
+    assert _kinds(fake_api) == ["upload", "schedule"] and _session(sid)["garmin"] == garmin
+
+
+def test_dry_run_refuses_unknown_exercise(fake_api, catalog) -> None:
+    (sid,) = _add(_s(sport="strength", workout=_strength("PLANK/NOPE")))
+    with pytest.raises(PaceError) as exc:
+        _push([sid], dry_run=True)
+    assert exc.value.code == "bad_args" and fake_api["calls"] == []
+
+
+def test_no_catalog_and_no_network_keeps_the_old_workout(fake_api, catalog, monkeypatch) -> None:
+    (sid,) = _add(_s(sport="strength", workout=_strength("PLANK/SIDE_PLANK")))
+    _push([sid])
+    garmin = _session(sid)["garmin"]
+    cache = Cache()
+    cache.clear()
+    cache.close()
+
+    def down():
+        raise PaceError("network", "down")
+
+    monkeypatch.setattr("pace.exercises._download", down)
+    with pytest.raises(PaceError) as exc:
+        _push([sid], force=True)
+    assert exc.value.code == "network"
+    assert _kinds(fake_api) == ["upload", "schedule"] and _session(sid)["garmin"] == garmin
+

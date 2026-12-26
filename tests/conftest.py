@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from pace import api, config, fit, initfolder
+from pace import api, config, exercises, fit, initfolder
 
 REAL_PACE_HOME = config.PACE_HOME
 _fit_dir = fit.fit_dir
@@ -54,3 +54,12 @@ def _no_real_garmin():
 @pytest.fixture(autouse=True)
 def _no_real_garmin_client(monkeypatch):
     monkeypatch.setattr(api, "get_api", _no_real_garmin)
+
+
+def _no_real_catalog():
+    raise AssertionError("test reached the real exercise catalog: monkeypatch pace.exercises._download")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_exercise_catalog(monkeypatch):
+    monkeypatch.setattr(exercises, "_download", _no_real_catalog)

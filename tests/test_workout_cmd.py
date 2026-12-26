@@ -193,3 +193,24 @@ def test_calendar_skips_items_without_id(fake_api) -> None:
     fake_api["resp"] = {"calendarItems": [no_id, _item(3, "2026-12-20")]}
     doc = _doc(runner.invoke(app, ["calendar", "--from", "2026-12-20", "--to", "2026-12-20"]))
     assert doc["ok"] and [c["schedule_id"] for c in doc["data"]] == [3]
+
+def _strength(name):
+    return {"name": "S", "sport": "strength", "steps": [{"type": "interval", "exercise": name, "reps": 10}]}
+
+
+@pytest.fixture
+def catalog(monkeypatch):
+    monkeypatch.setattr("pace.exercises._download", lambda: {"PLANK": {"SIDE_PLANK": {}}})
+
+
+@pytest.mark.parametrize("flags", [[], ["--dry-run"]])
+def test_push_refuses_unknown_exercise(fake_api, catalog, flags) -> None:
+    doc = _doc(runner.invoke(app, ["push", "-", *flags], input=json.dumps(_strength("PLANK/NOPE"))))
+    assert doc["error"]["code"] == "bad_args" and fake_api["calls"] == []
+
+
+def test_push_strength(fake_api, catalog) -> None:
+    doc = _doc(runner.invoke(app, ["push", "-"], input=json.dumps(_strength("PLANK/SIDE_PLANK"))))
+    assert doc["ok"]
+    method, args, _ = fake_api["calls"][0]
+    assert method == "upload_workout" and args[0]["sportType"]["sportTypeKey"] == "strength_training"

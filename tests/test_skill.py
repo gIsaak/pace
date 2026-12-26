@@ -1,11 +1,13 @@
 """Drift tests: the coaching skill must match `pace schema` as built."""
 
+import json
 import os
 import re
 from pathlib import Path
 
 from pace.commands.schema import build_schema
 from pace.diary import PROFILE_KEYS, WEIGHT_DAYS_DEFAULT
+from pace.workout import build_workout
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_DIR = ROOT / "pace" / "skills" / "pace"
@@ -478,3 +480,12 @@ def test_reference_plan_remove_and_unpush_wording() -> None:
     rows = {ln.split("|")[2].strip(): ln for ln in REF.read_text().splitlines() if ln.startswith("| plan |")}
     assert "any pushed session" in rows["`pace plan remove`"]
     assert "--forget" in rows["`pace plan unpush`"] and "plugin" in rows["`pace plan unpush`"]
+
+
+def test_reference_workout_examples_build() -> None:
+    blocks = [json.loads(b) for b in re.findall(r"```json\n(.*?)\n```", REF.read_text(), re.DOTALL)]
+    workouts = [b for b in blocks if "steps" in b]
+    assert {w["sport"] for w in workouts} >= {"running", "strength"}
+    for w in workouts:
+        build_workout(w)
+

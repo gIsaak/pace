@@ -113,7 +113,7 @@ Adding strength work (heavy, explosive or plyometric) to running usually improve
 Across sports, strength training reduced sports injuries in a meta-analysis of randomised trials (risk ratio about 0.3), while stretching did not.
 In cyclists, heavy lower-body strength training (about 70-90 % of 1RM) improved cycling efficiency and time-trial performance without changing VO2max (meta-analysis of 17 studies, low certainty); women responded like men.
 The suggested dose is about 4 leg exercises, 2 sessions a week for at least 8 weeks, then 1 a week in season, which kept the gains in a 13-week in-season trial.
-In practice: read `strength` from the profile; keep or add 2 strength sessions per week as text sessions (`sport` strength), lighter in race weeks and not just before key runs or rides; for riders, include squat or leg-press and single-leg work, and keep 1 session a week in season.
+In practice: read `strength` from the profile; keep or add 2 strength sessions per week (`sport` strength, as a workout or as text: see SKILL.md), lighter in race weeks and not just before key runs or rides; for riders, include squat or leg-press and single-leg work, and keep 1 session a week in season.
 Evidence: moderate (systematic reviews of small trials, the cycling one rated low certainty; injury evidence is from mixed sports).
 Sources:
 - Blagrove RC, Howatson G, Hayes PR. 2018. Effects of Strength Training on the Physiological Determinants of Middle- and Long-Distance Running Performance: A Systematic Review. Sports Med 48(5):1117-1149. https://doi.org/10.1007/s40279-017-0835-7 (abstract)
