@@ -1,10 +1,11 @@
-"""Workout commands: list, show, calendar, push (DSL), schedule, delete."""
+"""Workout commands: list, show, calendar, exercises, push (DSL), schedule, delete."""
 
 from datetime import date
 from typing import Any
 
 import typer
 
+from pace import exercises
 from pace.cache import Cache, CacheTracker
 from pace.commands._helpers import cached_call, read_json
 from pace.commands.plan import plan_range
@@ -119,16 +120,41 @@ def calendar(from_: str | None = typer.Option(None, "--from", help="Range start;
     run(cmd, {"from": from_, "to": to, "past": past, "ahead": ahead}, work)
 
 
+@app.command("exercises")
+def exercises_cmd(search: str | None = typer.Option(None, "--search", help="Words that must appear in the name."),
+                  category: str | None = typer.Option(None, "--category", help="One category, like PLANK."),
+                  limit: int = typer.Option(50, "--limit", "-l", min=1, help="Max rows."),
+                  no_cache: bool = NO_CACHE_OPT) -> None:
+    """Garmin's strength exercise catalog (the `exercise` names of the workout DSL)."""
+    cmd = "workout exercises"
+
+    async def work() -> Result:
+        tracker = CacheTracker()
+        catalog = await exercises.load_catalog(refresh=no_cache, tracker=tracker)
+        if category is not None and category.upper() not in catalog:
+            raise PaceError("bad_args", f"unknown category {category!r}; one of {', '.join(sorted(catalog))}")
+        rows = exercises.search(catalog, search, category)
+        return Result(rows[:limit], tracker.report(), truncated=len(rows) > limit)
+
+    run(cmd, {"search": search, "category": category, "limit": limit}, work)
+
+
 @app.command("push")
 def push(file: str = typer.Argument(..., metavar="FILE", help="Path to a DSL JSON file, or - for stdin."),
          dry_run: bool = DRY_RUN_OPT) -> None:
     """Create a workout on Garmin Connect from the compact DSL (see `pace schema` -> workout_dsl)."""
     cmd = "workout push"
     try:
-        spec = upload_spec(read_json(file))
+        dsl = read_json(file)
+        spec = upload_spec(dsl)
     except PaceError as err:
         fail(cmd, err)
-    run(cmd, {"file": file, "dry_run": dry_run}, lambda: run_write(spec, dry_run=dry_run))
+
+    async def work() -> Result:
+        await exercises.check_exercises(dsl)
+        return await run_write(spec, dry_run=dry_run)
+
+    run(cmd, {"file": file, "dry_run": dry_run}, work)
 
 
 @app.command("schedule")

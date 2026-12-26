@@ -99,6 +99,7 @@ Writes: (G) is a Garmin write that needs the user's yes; (L) is a local write (d
 | workout | `pace workout list` | none | Which workouts are saved on Garmin? |
 | workout | `pace workout show` | id | What is in this saved workout? |
 | workout | `pace workout calendar` | date | What is scheduled on the Garmin calendar (did the user move a workout)? |
+| workout | `pace workout exercises` | none | Which Garmin exercise name fits a strength step? (`--search <words>`, `--category`) |
 | workout | `pace workout push` | none | (G) Create a workout from the DSL. |
 | workout | `pace workout schedule` | id+date | (G) Put a saved workout on a calendar day. |
 | workout | `pace workout delete` | id | (G) Delete a saved workout. |
@@ -130,6 +131,27 @@ Targets (optional, one of): `pace` (min:sec per km, single or range), `hr` (`z1`
 Use bpm ranges instead of `z1`..`z5` when `pace zones show` reports `in_sync` not true and both LT1 and LT2 have a current record.
 Live-verified (pushed, read back, deleted): running with pace and HR-zone targets; cycling with power, cadence and HR bpm-range targets and a distance step.
 Scheduling a ride workout and running it on a device are not yet verified.
+Strength upload is verified; scheduling and running on a watch are not: say so on the first push.
+
+### Strength workouts
+
+`sport: "strength"`: each working, warmup or cooldown step names an `exercise` (`CATEGORY/EXERCISE`) and ends on exactly one of `reps`, `duration` or `open: true`; `weight` is optional: kg (`"32kg"`) or a load category (`light`, `moderate`, `heavy`, `very_heavy`). No `target` (an intensity range) and no `distance`; what Garmin calls a step's target is its end: `reps`, `duration`, or `open` (lap button).
+A set of an exercise is an `interval` step and a rest between sets is a `rest` step.
+Sets are a `repeat` block of exercise and rest steps.
+A superset is one `repeat` block holding several exercises, with rest steps where the athlete rests.
+`pace workout exercises --search <words>` returns `category` and `exercise`; write them as `CATEGORY/EXERCISE`, exactly as returned. Nothing found: try fewer or singular words, or `--category <name>`.
+Use the exact exercise when the catalog has it; otherwise the closest one, with the real name and cues in `note` (Copenhagen plank: `PLANK/SIDE_PLANK`, note "Copenhagen plank, 20s per side").
+For one-sided moves use one step: `reps` and `duration` are totals for both sides and the note gives the figure per side (3x8 per side: `repeat` 3, `reps` 16, note "8/side"). `weight` is what is held in one rep: a 10 kg dumbbell in each hand is `20kg`, one 10 kg dumbbell switched between sides is `10kg`. Convert lb to kg.
+Rest is timed at the top of the planned range (60-90 s: `90s`); use a lap-button rest only when the athlete asks or `preferences` says so. The athlete can press lap to end a timed rest early.
+Leave `weight` out for bodyweight.
+A repeat block may set `"skip_last_rest": true`; a rest may end on the lap button (`"open": true`). Skipping the last rest also removes the rest before the next exercise, so add a rest step after the block if one is wanted.
+
+```json
+{"name": "Strength demo", "sport": "strength", "steps": [
+  {"repeat": 2, "steps": [
+    {"type": "interval", "exercise": "PUSH_UP/PUSH_UP", "reps": 8},
+    {"type": "rest", "duration": "60s"}]}]}
+```
 
 ## Presentation tables
 

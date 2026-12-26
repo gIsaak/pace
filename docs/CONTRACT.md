@@ -159,7 +159,8 @@ Documented in `pace schema` and the skill; never repeated per response.
 Sixteen commands mutate Garmin Connect: `workout push`, `workout schedule`, `workout delete`, `log weight add`, `log weight delete`, `log hydration`, `log bp add`, `log bp delete`, `gear link`, `gear unlink`, `activity effort`, `activity upload`, `plan push`, `plan unpush`, `zones push`, `requests apply`.
 Every one of them takes `--dry-run`; `pace schema` marks each with `"write": true` and lists them under `data.writes`.
 
-`--dry-run` makes no network call, with three exceptions that read but write nothing:
+`--dry-run` makes no network call, with four exceptions that read but write nothing:
+`workout push` and `plan push` of a strength workout may download Garmin's exercise catalog for the name check (Workout exercises below).
 `zones push --dry-run` makes one live read of the watch zones (never the cache; with `--sport cycling` one live read per set, HR zones and power zones), because the body is built on it.
 `requests apply --dry-run` makes the reads its checks need (Page requests below).
 `activity upload --dry-run` makes the reads its steps need (the activity types when the cache is cold, one live activity list, never the cache).
@@ -363,7 +364,7 @@ Commands: `plan new`, `show`, `status`, `meta`, `block add`, `block set`, `block
 Only `plan push` and `plan unpush` write to Garmin (`plan status` reads it); `pace schema` marks them `"write": true` and the other mutating ones `"local_write": true`, and describes the store under the top-level `plan` key.
 
 A session has `id` (integer, never reused), `date`, `sport`, `title`, `intensity`, and optionally `purpose`, `block`, `target`, `workout`, `notes`, `status`, `activity_id`.
-`sport` is one of `running`, `cycling`, `swimming`, `walking`, `hiking`, `strength`, `mobility`, `other`; only the first five can carry a `workout` (the `workout push` DSL) and be pushed.
+`sport` is one of `running`, `cycling`, `swimming`, `walking`, `hiking`, `strength`, `mobility`, `other`; only the first six can carry a `workout` (the `workout push` DSL) and be pushed.
 `intensity` is one of `rest`, `easy`, `moderate`, `hard`.
 `target` holds `duration_s`, `distance_m` and `elevation_m`, each a number above 0 or null.
 `block` is a block id (`b1`, `b2`, ...); a block has `name`, `phase`, `start`, `end` and `focus`.
@@ -476,7 +477,9 @@ If only the save after the schedule failed, the workout id is already recorded a
 Any error outside the Garmin calls, such as an unreadable `plan.json`, fails that session only; the results already collected are kept.
 A `network` or `internal` error on the upload is ambiguous, so its hint says to look for the `pace: <name>` workout in `pace workout list` before retrying; an upload response without `workoutId`, or a schedule response without `workoutScheduleId`, is an `internal` error.
 
-`--dry-run` takes no lock, makes no network call and changes no file; `data.dry_run` is true and each result lists the steps it would run with their exact payloads (the schedule path shows `{workout_id}` for the id the upload would return).
+Before any write of a session, its strength exercise names are checked (Workout exercises below): an unknown name (`bad_args`), or no catalog to check against (`network`), fails that session and leaves its old workout on Garmin.
+
+`--dry-run` takes no lock, makes no Garmin API call and changes no file (the name check may download the exercise catalog); `data.dry_run` is true and each result lists the steps it would run with their exact payloads (the schedule path shows `{workout_id}` for the id the upload would return).
 
 Upload drops the cached workout list; schedule and delete also drop every cached calendar read (`connectapi:/calendar-service/`), as do `workout schedule` and `workout delete`.
 
@@ -487,6 +490,16 @@ Upload drops the cached workout list; schedule and delete also drop every cached
 It makes one cached call (5 min) to `GET /calendar-service/year/{Y}/month/{M}` per calendar month touching the range, with `M` counted from 0; more than 12 months is `bad_args`.
 The month view also returns days of the neighbouring months, so items are kept only when `itemType` is `workout`, `id` is set and the date is in the range, and are deduplicated by `id`.
 A 400 from Garmin surfaces as `rejected`.
+
+### Workout exercises
+
+`workout exercises [--search WORDS] [--category CAT] [--limit N] [--no-cache]` is a read command over Garmin's public strength exercise catalog, the names a workout step's `exercise` (`CATEGORY/EXERCISE`) may use.
+`data` is `[{"category", "exercise", "primary_muscles", "secondary_muscles"}]` sorted by category and exercise; every word of `--search` must appear in the category or exercise name, `_` read as a space.
+`--limit` defaults to 50 and `truncated` says more rows matched; an unknown `--category` is `bad_args`.
+The catalog is downloaded without a login from `connect.garmin.com/web-data/exercises/Exercises.json` and cached with no expiry.
+It is downloaded again after `pace auth login`, on `--no-cache`, after `pace cache clear`, and once when a push names an exercise the cached copy lacks; a failed download keeps the cached copy.
+
+`workout push` and `plan push` check every exercise name against it before writing anything: an unknown one is `bad_args` naming the step.
 
 ## Load
 

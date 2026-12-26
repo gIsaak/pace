@@ -13,7 +13,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from pace import plan, plugins, store
+from pace import exercises, plan, plugins, store
 from pace.envelope import PaceError
 from pace.sports import PUSHABLE
 from pace.workoutwrites import delete_spec, schedule_spec, upload_spec
@@ -149,6 +149,7 @@ async def _push_one(sid: int, *, dry_run: bool, force: bool, today: date) -> dic
     res["action"] = "pushed"
     snap = {"date": s["date"], "workout": copy.deepcopy(s["workout"])}
     try:
+        await exercises.check_exercises(s["workout"])  # before the delete: a bad name keeps the old workout
         if s["garmin"] is not None:
             await _step(res, "delete", delete_spec(s["garmin"]["workout_id"]), dry_run=dry_run, missing_ok=True)
             if not dry_run:

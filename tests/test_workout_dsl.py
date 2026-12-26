@@ -7,6 +7,7 @@ from pace.workout import (
     DSL_REFERENCE,
     build_workout,
     estimate_duration_s,
+    exercise_refs,
     parse_distance,
     parse_duration,
     parse_pace,
@@ -230,7 +231,7 @@ def test_unknown_key_message_names_the_offending_key_top_level() -> None:
 def test_dsl_reference_is_json_friendly() -> None:
     import json
     doc = json.loads(json.dumps(DSL_REFERENCE))
-    assert set(doc["sports"]) == {"running", "cycling", "swimming", "walking", "hiking"}
+    assert set(doc["sports"]) == {"running", "cycling", "swimming", "walking", "hiking", "strength"}
     assert "example" in doc and doc["example"]["steps"]
     # an agent must be able to see how far the translator has actually been proven
     assert "running" in doc["verified"] and "untested" in doc["verified"]
@@ -243,3 +244,120 @@ def test_note_on_a_repeat_group_is_rejected() -> None:
         build_workout({"name": "x", "sport": "running", "steps": [
             {"repeat": 2, "note": "x", "steps": [{"type": "interval", "duration": "1m"}]}]})
     assert exc.value.code == "bad_args" and "note" in exc.value.message
+
+
+def _strength(*steps):
+    return {"name": "S", "sport": "strength", "steps": list(steps)}
+
+PRESS = {"type": "interval", "exercise": "BENCH_PRESS/BARBELL_BENCH_PRESS", "reps": 8,
+         "weight": "40kg", "note": "slow lowering"}
+
+
+def test_build_strength_workout() -> None:
+    w = build_workout(_strength(
+        {"repeat": 3, "steps": [PRESS, {"type": "rest", "duration": "90s"}]},
+        {"type": "interval", "exercise": "PLANK/SIDE_PLANK", "duration": "40s"}))
+    assert w["sportType"] == {"sportTypeId": 5, "sportTypeKey": "strength_training", "displayOrder": 3}
+    group, plank = w["workoutSegments"][0]["workoutSteps"]
+    assert group["skipLastRestStep"] is False
+    work, rest = group["workoutSteps"]
+    assert (work["category"], work["exerciseName"]) == ("BENCH_PRESS", "BARBELL_BENCH_PRESS")
+    assert work["endCondition"]["conditionTypeId"] == 10 and work["endCondition"]["conditionTypeKey"] == "reps"
+    assert work["endConditionValue"] == 8.0 and work["weightValue"] == 40.0
+    assert work["weightUnit"] == {"unitId": 8, "unitKey": "kilogram", "factor": 1000.0}
+    assert work["description"] == "slow lowering" and work["targetType"]["workoutTargetTypeKey"] == "no.target"
+    assert not {"category", "exerciseName", "weightValue", "weightUnit"} & set(rest)
+    assert "weightValue" not in plank and "weightUnit" not in plank
+    assert w["estimatedDurationInSecs"] == 3 * (8 * 3 + 90) + 40
+
+
+@pytest.mark.parametrize("change, where", [
+    ({"exercise": None}, "steps[0]"),
+    ({"exercise": "plank/side_plank"}, "steps[0].exercise"),
+    ({"exercise": "Side Plank"}, "steps[0].exercise"),
+    ({"reps": 0}, "steps[0].reps"), ({"reps": True}, "steps[0].reps"), ({"reps": 2.5}, "steps[0].reps"),
+    ({"weight": "8"}, "steps[0].weight"), ({"weight": "8lb"}, "steps[0].weight"),
+    ({"weight": "0kg"}, "steps[0].weight"), ({"weight": "huge"}, "steps[0].weight"),
+    ({"duration": "30s"}, "steps[0]"),
+    ({"distance": "1km", "reps": None}, "steps[0]"),
+    ({"target": {"hr": "z2"}}, "steps[0]"),
+])
+def test_strength_step_refusals(change, where) -> None:
+    step = {k: v for k, v in {**PRESS, **change}.items() if v is not None}
+    with pytest.raises(PaceError) as exc:
+        build_workout(_strength(step))
+    assert exc.value.code == "bad_args" and exc.value.message.startswith(where + ":")
+
+
+@pytest.mark.parametrize("key, value", [("exercise", "PLANK/SIDE_PLANK"), ("reps", 10), ("weight", "8kg")])
+def test_strength_keys_refused_on_other_sports(key, value) -> None:
+    step = {"type": "interval", "duration": "1m", key: value}
+    with pytest.raises(PaceError) as exc:
+        build_workout({"name": "r", "sport": "running", "steps": [step]})
+    assert "strength" in exc.value.message
+
+
+def test_superset_is_a_repeat_with_several_exercises() -> None:
+    pull = {"type": "interval", "exercise": "PULL_UP/PULL_UP", "reps": 10}
+    push = {"type": "interval", "exercise": "PUSH_UP/PUSH_UP", "reps": 10}
+    w = build_workout(_strength({"repeat": 3, "steps": [
+        pull, {"type": "rest", "duration": "30s"}, push, {"type": "rest", "duration": "1m"}]}))
+    (group,) = w["workoutSegments"][0]["workoutSteps"]
+    assert [s.get("exerciseName") for s in group["workoutSteps"]] == ["PULL_UP", None, "PUSH_UP", None]
+    assert [s["stepOrder"] for s in group["workoutSteps"]] == [2, 3, 4, 5]
+
+
+@pytest.mark.parametrize("given_, sent", [("light", "LIGHT"), ("moderate", "MODERATE"),
+                                          ("heavy", "HEAVY"), ("very_heavy", "VERY_HEAVY")])
+def test_load_category(given_, sent) -> None:
+    (step,) = build_workout(_strength({**PRESS, "weight": given_}))["workoutSegments"][0]["workoutSteps"]
+    assert step["relativeWeight"] == sent and "weightValue" not in step and "weightUnit" not in step
+
+
+def test_skip_last_rest() -> None:
+    block = {"repeat": 2, "skip_last_rest": True, "steps": [PRESS, {"type": "rest", "open": True}]}
+    (group,) = build_workout(_strength(block))["workoutSegments"][0]["workoutSteps"]
+    assert group["skipLastRestStep"] is True
+    assert group["workoutSteps"][1]["endCondition"]["conditionTypeKey"] == "lap.button"
+    with pytest.raises(PaceError) as exc:
+        build_workout(_strength({**block, "skip_last_rest": "yes"}))
+    assert exc.value.message.startswith("steps[0].skip_last_rest:")
+    with pytest.raises(PaceError):
+        build_workout({"name": "r", "sport": "running", "steps": [
+            {"repeat": 2, "skip_last_rest": True, "steps": [{"type": "interval", "duration": "1m"}]}]})
+
+
+def test_exercise_refs() -> None:
+    dsl = _strength({"repeat": 2, "steps": [PRESS, {"type": "rest", "duration": "1m"}]})
+    assert exercise_refs(dsl) == [("steps[0].steps[0].exercise", "BENCH_PRESS/BARBELL_BENCH_PRESS")]
+    assert exercise_refs(_dsl()) == []
+
+
+def test_weight_needs_an_exercise() -> None:
+    with pytest.raises(PaceError) as exc:
+        build_workout(_strength({"type": "rest", "duration": "30s", "weight": "heavy"}))
+    assert exc.value.message.startswith("steps[0].weight:")
+
+
+@pytest.mark.parametrize("kind", ["warmup", "cooldown"])
+def test_warmup_and_cooldown_need_an_exercise(kind) -> None:
+    with pytest.raises(PaceError):
+        build_workout(_strength({"type": kind, "duration": "5m"}))
+
+
+def test_exercise_step_may_end_on_lap_button() -> None:
+    step = {"type": "interval", "exercise": "PLANK/SIDE_PLANK", "open": True}
+    (built,) = build_workout(_strength(step))["workoutSegments"][0]["workoutSteps"]
+    assert built["endCondition"]["conditionTypeKey"] == "lap.button" and built["exerciseName"] == "SIDE_PLANK"
+
+
+def test_estimate_leaves_out_the_skipped_last_rest() -> None:
+    block = {"repeat": 3, "steps": [PRESS, {"type": "rest", "duration": "90s"}]}
+    assert build_workout(_strength({**block, "skip_last_rest": True}))["estimatedDurationInSecs"] == 3 * (24 + 90) - 90
+    no_rest = {"repeat": 2, "skip_last_rest": True, "steps": [PRESS]}
+    assert build_workout(_strength(no_rest))["estimatedDurationInSecs"] == 2 * 24
+
+
+def test_reference_strength_example_builds() -> None:
+    assert build_workout(DSL_REFERENCE["strength"]["example"])["sportType"]["sportTypeKey"] == "strength_training"
+

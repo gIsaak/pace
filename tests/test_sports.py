@@ -19,7 +19,7 @@ def test_family(key, expected) -> None:
 
 def test_groups_are_consistent() -> None:
     assert set(PUSHABLE) | set(UNTRACKED) == set(SESSION_SPORTS)
-    assert not set(PUSHABLE) & set(UNTRACKED)
+    assert set(PUSHABLE) & set(UNTRACKED) == {"strength"}
 
 
 def test_family_accepts_type_dict() -> None:

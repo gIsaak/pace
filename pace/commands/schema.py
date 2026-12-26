@@ -4,7 +4,7 @@ from typing import Any
 
 import typer
 
-from pace import __version__, fit, plugins
+from pace import __version__, exercises, fit, plugins
 from pace import pagerequests as preq
 from pace import cycling, cyclingzones
 from pace import zones as zonesmod
@@ -59,7 +59,7 @@ RANGE_FLAGS = ["--from", "--to", "--days"]
 
 #: The write safety contract, shared by every mutating command.
 WRITES: dict[str, Any] = {
-    "dry_run": "--dry-run on every write: no network, data.payload = exact Garmin body; exceptions: zones push --dry-run makes one live read of the watch zones, payload {before, after, body}; activity upload --dry-run makes the reads its steps need (activity types when cold, one live activity list), payload {file, start, elapsed_s, sport, would, duplicate_of, steps}; requests apply --dry-run makes its validation reads (activity, gear list, activity gear, the day's weigh-ins), returns each request with status planned and the dry-run payloads in did, and writes neither Garmin nor its log; "
+    "dry_run": "--dry-run on every write: no network, data.payload = exact Garmin body; exceptions: zones push --dry-run makes one live read of the watch zones, payload {before, after, body}; activity upload --dry-run makes the reads its steps need (activity types when cold, one live activity list), payload {file, start, elapsed_s, sport, would, duplicate_of, steps}; requests apply --dry-run makes its validation reads (activity, gear list, activity gear, the day's weigh-ins), returns each request with status planned and the dry-run payloads in did, and writes neither Garmin nor its log; workout push and plan push --dry-run of a strength workout may download Garmin's exercise catalog to check names; "
               "a plugin write's --dry-run sends nothing but may read (its own service, or Garmin through upload_file(dry_run=True)); its help names those reads",
     "result": {"action": "create | delete | update | link | unlink | noop (activity upload: Garmin already has it)",
                "resource": "workout | weight | hydration | bp | activity_gear | activity_effort | hr_zones | activity",
@@ -160,6 +160,10 @@ STATIC_COMMANDS: list[dict[str, Any]] = [
      "help": "Workouts scheduled on the Garmin calendar in a range (default: today to 14 days ahead); one call per month, at most 12.",
      "keyed": "date", "args": [], "flags": ["--from", "--to", "--past", "--ahead", "--no-cache"], "default_fields": [],
      "series": [], "ttl_s": 300},
+    {"name": "workout exercises",
+     "help": "Garmin's strength exercise catalog (for workout DSL `exercise`); cached until the next `pace auth login`.",
+     "keyed": "none", "args": [], "flags": ["--search", "--category", "--limit", "--no-cache"],
+     "default_fields": [], "series": [], "ttl_s": exercises.TTL_S},
     {"name": "workout push", "help": "Create a workout on Garmin Connect from the compact DSL (see `pace schema` -> workout_dsl).",
      "keyed": "none", "args": ["FILE"], "flags": ["--dry-run"], "default_fields": [], "series": [], "ttl_s": 0, "write": True},
     {"name": "workout schedule", "help": "Put a saved workout on the Garmin calendar (syncs to the watch).",
